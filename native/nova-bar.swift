@@ -2074,11 +2074,13 @@ final class TendederoManager {
 final class TouchBarTendederoButtonView: TouchBarTappableView {
     private var count: Int = 0
     private let onTap: () -> Void
+    private let onLongPress: (() -> Void)?
 
-    init(onTap: @escaping () -> Void) {
+    init(onTap: @escaping () -> Void, onLongPress: (() -> Void)? = nil) {
         self.onTap = onTap
+        self.onLongPress = onLongPress
         super.init(frame: NSRect(x: 0, y: 0, width: 42, height: 28))
-        configureDirectTouch()
+        configureDirectTouch(enableLongPress: onLongPress != nil)
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 42),
@@ -2133,6 +2135,10 @@ final class TouchBarTendederoButtonView: TouchBarTappableView {
 
     override func onDirectTap() {
         onTap()
+    }
+
+    override func onDirectLongPress() {
+        onLongPress?()
     }
 }
 
@@ -2700,7 +2706,10 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
         volumeBackView = TouchBarSpotifyBackView { [weak self] in self?.showSpotifyMode() }
         volumeExpandedView = TouchBarSpotifyVolumeView(isExpanded: true)
 
-        tendederoBtn = TouchBarTendederoButtonView { [weak self] in self?.showTendederoMode() }
+        tendederoBtn = TouchBarTendederoButtonView(
+            onTap: { [weak self] in self?.showTendederoMode() },
+            onLongPress: { [weak self] in self?.triggerInteractiveClipboardCapture() }
+        )
         tendederoBackView = TouchBarSpotifyBackView { [weak self] in self?.showDockMode() }
         tendederoClearBtn = TouchBarTendederoClearButtonView { [weak self] in self?.tendederoManager.clearAll() }
 
@@ -2896,6 +2905,37 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
         spotifyService.stopObserving()
         updateTendedero(items: tendederoManager.items)
         touchBar?.defaultItemIdentifiers = [tendederoBackId, tendederoStripId, tendederoClearId]
+    }
+
+    func triggerInteractiveClipboardCapture() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let dir = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Tendedero/Screenshots")
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss-SSS"
+            let filePath = (dir as NSString).appendingPathComponent("Captura_\(formatter.string(from: Date())).png")
+
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            process.arguments = ["-i", filePath]
+            do {
+                try process.run()
+                process.waitUntilExit()
+            } catch {
+                return
+            }
+
+            guard FileManager.default.fileExists(atPath: filePath),
+                  let image = NSImage(contentsOfFile: filePath)
+            else { return }
+
+            DispatchQueue.main.async {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.writeObjects([image])
+                self?.tendederoManager.reloadNow()
+            }
+        }
     }
 
     func present() {
