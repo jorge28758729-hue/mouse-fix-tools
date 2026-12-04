@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   killProcess: (opts) => ipcRenderer.invoke('kill-process', opts),
   checkPockStatus: () => ipcRenderer.invoke('check-pock-status'),
   quitPock: () => ipcRenderer.invoke('quit-pock'),
+  checkTendederoStatus: () => ipcRenderer.invoke('check-tendedero-status'),
+  quitTendedero: () => ipcRenderer.invoke('quit-tendedero'),
   openMacSai: () => ipcRenderer.invoke('open-mac-sai'),
   hidePopover: () => ipcRenderer.send('hide-popover'),
   closeWindow: () => ipcRenderer.send('close-window'),

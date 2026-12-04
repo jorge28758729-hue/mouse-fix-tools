@@ -78,9 +78,12 @@ const App = () => {
   const [autoStart, setAutoStart] = useState(false);
   const [showMenuBarMonitor, setShowMenuBarMonitor] = useState(true);
   const [enableTouchBar, setEnableTouchBar] = useState(true);
+  const [enableTendedero, setEnableTendedero] = useState(true);
   const [batteryMode, setBatteryMode] = useState('both');
   const [pockRunning, setPockRunning] = useState(false);
   const [isQuittingPock, setIsQuittingPock] = useState(false);
+  const [tendederoRunning, setTendederoRunning] = useState(false);
+  const [isQuittingTendedero, setIsQuittingTendedero] = useState(false);
   
   // Modal State
   const [showConfig, setShowConfig] = useState(false);
@@ -111,16 +114,20 @@ const App = () => {
         setAutoStart(res.autoStart || false);
         setShowMenuBarMonitor(res.showMenuBarMonitor !== false);
         setEnableTouchBar(res.enableTouchBar !== false);
+        setEnableTendedero(res.enableTendedero !== false);
         setBatteryMode(res.batteryMode || 'both');
       });
 
-      const refreshPock = () => {
+      const refreshExternalApps = () => {
         window.electronAPI.checkPockStatus?.().then((res) => {
           setPockRunning(Boolean(res?.running));
         });
+        window.electronAPI.checkTendederoStatus?.().then((res) => {
+          setTendederoRunning(Boolean(res?.running));
+        });
       };
-      refreshPock();
-      window.addEventListener('focus', refreshPock);
+      refreshExternalApps();
+      window.addEventListener('focus', refreshExternalApps);
 
       const offBarSettings = window.electronAPI.onBarSettingsUpdated?.((settings) => {
         if (typeof settings?.showMenuBarMonitor === 'boolean') {
@@ -129,10 +136,13 @@ const App = () => {
         if (typeof settings?.enableTouchBar === 'boolean') {
           setEnableTouchBar(settings.enableTouchBar);
         }
+        if (typeof settings?.enableTendedero === 'boolean') {
+          setEnableTendedero(settings.enableTendedero);
+        }
         if (typeof settings?.batteryMode === 'string') {
           setBatteryMode(settings.batteryMode);
         }
-        refreshPock();
+        refreshExternalApps();
       });
 
       let lastPhysicalEventTime = 0;
@@ -180,7 +190,7 @@ const App = () => {
 
       return () => {
         removeListener();
-        window.removeEventListener('focus', refreshPock);
+        window.removeEventListener('focus', refreshExternalApps);
         if (offBarSettings) offBarSettings();
       };
     }
@@ -235,6 +245,28 @@ const App = () => {
   const handleChangeBatteryMode = (mode) => {
     setBatteryMode(mode);
     window.electronAPI?.setBarSettings?.({ batteryMode: mode });
+  };
+
+  const handleToggleTendedero = (enabled) => {
+    setEnableTendedero(enabled);
+    window.electronAPI?.setBarSettings?.({ enableTendedero: enabled });
+    if (enabled) {
+      window.electronAPI?.checkTendederoStatus?.().then((res) => {
+        setTendederoRunning(Boolean(res?.running));
+      });
+    }
+  };
+
+  const handleQuitTendedero = async () => {
+    if (!window.electronAPI?.quitTendedero) return;
+    setIsQuittingTendedero(true);
+    try {
+      await window.electronAPI.quitTendedero();
+      const res = await window.electronAPI.checkTendederoStatus();
+      setTendederoRunning(Boolean(res?.running));
+    } finally {
+      setIsQuittingTendedero(false);
+    }
   };
 
   const handleQuitPock = async () => {
@@ -428,6 +460,17 @@ const App = () => {
                     <motion.div animate={{ x: enableTouchBar ? 18 : 2 }} className="w-3 h-3 bg-white rounded-full mt-0.5" />
                   </button>
                 </div>
+
+                <div className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-xl">
+                  <Camera size={12} className="text-cyan-400/70" />
+                  <span className="text-[9px] font-black uppercase text-white/50 tracking-widest">Tendedero</span>
+                  <button
+                    onClick={() => handleToggleTendedero(!enableTendedero)}
+                    className={`w-8 h-4 rounded-full transition-colors relative ${enableTendedero ? 'bg-cyan-500' : 'bg-white/10'}`}
+                  >
+                    <motion.div animate={{ x: enableTendedero ? 18 : 2 }} className="w-3 h-3 bg-white rounded-full mt-0.5" />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -471,6 +514,22 @@ const App = () => {
                   className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-[11px] transition-colors shrink-0 disabled:opacity-60"
                 >
                   {isQuittingPock ? 'Cerrando Pock...' : 'Cerrar Pock y activar'}
+                </button>
+              </div>
+            )}
+
+            {enableTendedero && tendederoRunning && (
+              <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-cyan-500/10 border border-cyan-500/25">
+                <div className="flex items-center gap-2.5 text-cyan-200 text-xs">
+                  <AlertTriangle size={15} className="text-cyan-400 shrink-0" />
+                  <span><strong>Tendedero.app</strong> está corriendo. Podés cerrarlo para usar el integrado en MOUSE FIX.</span>
+                </div>
+                <button
+                  onClick={handleQuitTendedero}
+                  disabled={isQuittingTendedero}
+                  className="px-3.5 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-black font-bold text-[11px] transition-colors shrink-0 disabled:opacity-60"
+                >
+                  {isQuittingTendedero ? 'Cerrando...' : 'Cerrar Tendedero'}
                 </button>
               </div>
             )}

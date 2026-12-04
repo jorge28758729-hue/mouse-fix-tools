@@ -1261,6 +1261,7 @@ final class TouchBarSpotifyBackView: TouchBarTappableView {
     }
 }
 
+
 @MainActor
 final class TouchBarSpotifyTrackView: TouchBarTappableView {
     private var state = SpotifyState()
@@ -1333,6 +1334,7 @@ final class TouchBarSpotifyTrackView: TouchBarTappableView {
         onTap()
     }
 }
+
 
 @MainActor
 final class TouchBarSpotifyIconButton: TouchBarTappableView {
@@ -1415,6 +1417,7 @@ final class TouchBarSpotifyIconButton: TouchBarTappableView {
         onTap()
     }
 }
+
 
 @MainActor
 final class TouchBarSpotifyScrubberView: NSView {
@@ -1542,6 +1545,7 @@ final class TouchBarSpotifyLaunchView: TouchBarTappableView {
         onTap()
     }
 }
+
 
 @MainActor
 final class TouchBarSpotifyEqualizerView: NSView {
@@ -1878,17 +1882,737 @@ final class TouchBarEqMacButtonView: TouchBarTappableView {
     }
 }
 
+// MARK: - Tendedero (Screenshots Clothesline + Touch Bar)
+
+struct TendederoItem: Identifiable {
+    let id: String
+    let url: URL
+    let modifiedAt: Date
+    let thumbnail: NSImage
+}
+
+@MainActor
+final class TendederoManager {
+    private(set) var items: [TendederoItem] = []
+    private var thumbCache: [String: (Date, NSImage)] = [:]
+    private var watchers: [DispatchSourceFileSystemObject] = []
+    private var fileDescriptors: [Int32] = []
+    private var reloadWorkItem: DispatchWorkItem?
+    private var knownIds = Set<String>()
+    private var hasCompletedInitialScan = false
+
+    var onChange: (([TendederoItem], Bool) -> Void)?
+
+    private let allowedExtensions = Set(["png", "jpg", "jpeg", "webp", "heic"])
+
+    func start() {
+        stop()
+        let dirs = watchedDirectories()
+        for dir in dirs {
+            let fd = open(dir.path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            fileDescriptors.append(fd)
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd,
+                eventMask: [.write, .rename, .delete],
+                queue: .main
+            )
+            source.setEventHandler { [weak self] in
+                self?.scheduleReload()
+            }
+            source.resume()
+            watchers.append(source)
+        }
+        reloadNow()
+    }
+
+    func stop() {
+        reloadWorkItem?.cancel()
+        reloadWorkItem = nil
+        for w in watchers { w.cancel() }
+        watchers.removeAll()
+        for fd in fileDescriptors { close(fd) }
+        fileDescriptors.removeAll()
+    }
+
+    private func scheduleReload() {
+        reloadWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.reloadNow()
+        }
+        reloadWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: item)
+    }
+
+    private func watchedDirectories() -> [URL] {
+        var dirs: [URL] = []
+        var seenPaths = Set<String>()
+
+        func addDir(_ url: URL) {
+            let std = url.standardizedFileURL
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: std.path, isDirectory: &isDir), isDir.boolValue {
+                if !seenPaths.contains(std.path) {
+                    seenPaths.insert(std.path)
+                    dirs.append(std)
+                }
+            }
+        }
+
+        if let scLocation = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location"),
+           !scLocation.isEmpty
+        {
+            let expanded = (scLocation as NSString).expandingTildeInPath
+            addDir(URL(fileURLWithPath: expanded))
+        }
+
+        let tendederoDir = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Tendedero/Screenshots")
+        addDir(URL(fileURLWithPath: tendederoDir))
+
+        let desktopDir = (NSHomeDirectory() as NSString).appendingPathComponent("Desktop")
+        addDir(URL(fileURLWithPath: desktopDir))
+
+        return dirs
+    }
+
+    func reloadNow() {
+        let fm = FileManager.default
+        let desktopPath = ((NSHomeDirectory() as NSString).appendingPathComponent("Desktop") as NSString).standardizingPath
+        var found: [TendederoItem] = []
+
+        for dir in watchedDirectories() {
+            let isDesktop = dir.standardizedFileURL.path == desktopPath
+            guard let urls = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
+            for url in urls {
+                let ext = url.pathExtension.lowercased()
+                guard allowedExtensions.contains(ext) else { continue }
+                if isDesktop {
+                    let name = url.lastPathComponent.lowercased()
+                    guard name.hasPrefix("captura") || name.hasPrefix("screenshot") || name.hasPrefix("screen shot") else {
+                        continue
+                    }
+                }
+                guard let rv = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                      rv.isRegularFile == true
+                else { continue }
+
+                let modDate = rv.contentModificationDate ?? Date.distantPast
+                let id = url.path
+                let thumb: NSImage
+                if let cached = thumbCache[id], cached.0 == modDate {
+                    thumb = cached.1
+                } else if let img = NSImage(contentsOf: url) {
+                    thumb = Self.makeThumbnail(from: img, maxSize: NSSize(width: 160, height: 120))
+                    thumbCache[id] = (modDate, thumb)
+                } else {
+                    continue
+                }
+
+                found.append(TendederoItem(id: id, url: url, modifiedAt: modDate, thumbnail: thumb))
+            }
+        }
+
+        found.sort { $0.modifiedAt > $1.modifiedAt }
+        if found.count > 24 {
+            found = Array(found.prefix(24))
+        }
+
+        let nextIds = Set(found.map { $0.id })
+        let hasNew = hasCompletedInitialScan && !nextIds.subtracting(knownIds).isEmpty
+        knownIds = nextIds
+        hasCompletedInitialScan = true
+        items = found
+        onChange?(items, hasNew)
+    }
+
+    func copyToClipboard(_ item: TendederoItem) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        var objs: [NSPasteboardWriting] = []
+        if let fullImg = NSImage(contentsOf: item.url) {
+            objs.append(fullImg)
+        } else {
+            objs.append(item.thumbnail)
+        }
+        objs.append(item.url as NSURL)
+        pb.writeObjects(objs)
+    }
+
+    func deleteItem(_ item: TendederoItem) {
+        try? FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
+        thumbCache.removeValue(forKey: item.id)
+        reloadNow()
+    }
+
+    func clearAll() {
+        for item in items {
+            try? FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
+            thumbCache.removeValue(forKey: item.id)
+        }
+        reloadNow()
+    }
+
+    private static func makeThumbnail(from image: NSImage, maxSize: NSSize) -> NSImage {
+        let srcSize = image.size
+        guard srcSize.width > 0 && srcSize.height > 0 else { return image }
+        let scale = min(maxSize.width / srcSize.width, maxSize.height / srcSize.height, 1.0)
+        let target = NSSize(width: max(1, srcSize.width * scale), height: max(1, srcSize.height * scale))
+        let thumb = NSImage(size: target)
+        thumb.lockFocus()
+        image.draw(in: NSRect(origin: .zero, size: target), from: .zero, operation: .copy, fraction: 1.0)
+        thumb.unlockFocus()
+        return thumb
+    }
+}
+
+@MainActor
+final class TouchBarTendederoButtonView: TouchBarTappableView {
+    private var count: Int = 0
+    private let onTap: () -> Void
+
+    init(onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        super.init(frame: NSRect(x: 0, y: 0, width: 42, height: 28))
+        configureDirectTouch()
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 42),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(count: Int) {
+        if self.count != count {
+            self.count = count
+            needsDisplay = true
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x161B2A).setFill()
+        bg.fill()
+        let border = count > 0 ? nsColor(hex: 0x22D3EE, alpha: 0.45) : NSColor.white.withAlphaComponent(0.14)
+        border.setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let iconTint = count > 0 ? nsColor(hex: 0x22D3EE) : NSColor.white.withAlphaComponent(0.75)
+        if let img = NSImage(systemSymbolName: "photo.on.rectangle.angled", accessibilityDescription: "Capturas") {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            let styled = img.withSymbolConfiguration(cfg) ?? img
+            let size = NSSize(width: 15, height: 14)
+            let target = NSRect(x: count > 0 ? 6 : (bounds.width - size.width) / 2, y: 7, width: size.width, height: size.height)
+            let tinted = NSImage(size: size, flipped: false) { r in
+                styled.draw(in: r)
+                iconTint.set()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: target)
+        }
+
+        if count > 0 {
+            let badgeStr = "\(count)" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .bold),
+                .foregroundColor: nsColor(hex: 0x34D399),
+            ]
+            let size = badgeStr.size(withAttributes: attrs)
+            badgeStr.draw(at: NSPoint(x: bounds.width - size.width - 6, y: 8.5), withAttributes: attrs)
+        }
+    }
+
+    override func onDirectTap() {
+        onTap()
+    }
+}
+
+@MainActor
+final class TouchBarTendederoThumbView: TouchBarTappableView {
+    private let item: TendederoItem
+    private let onTapCopy: (TendederoItem) -> Void
+    private let onLongPressDelete: (TendederoItem) -> Void
+    private var showCopiedFlash = false
+
+    init(
+        item: TendederoItem,
+        onTapCopy: @escaping (TendederoItem) -> Void,
+        onLongPressDelete: @escaping (TendederoItem) -> Void
+    ) {
+        self.item = item
+        self.onTapCopy = onTapCopy
+        self.onLongPressDelete = onLongPressDelete
+        super.init(frame: NSRect(x: 0, y: 0, width: 48, height: 28))
+        configureDirectTouch(enableLongPress: true)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 48),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        NSGraphicsContext.saveGraphicsState()
+        let clipPath = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        clipPath.addClip()
+        nsColor(hex: 0x161B2A).setFill()
+        NSBezierPath(rect: rect).fill()
+        item.thumbnail.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+
+        if showCopiedFlash {
+            nsColor(hex: 0x10B981, alpha: 0.55).setFill()
+            NSBezierPath(rect: rect).fill()
+            let checkAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13, weight: .black),
+                .foregroundColor: NSColor.white,
+            ]
+            let check = "✓" as NSString
+            let size = check.size(withAttributes: checkAttrs)
+            check.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: checkAttrs)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let stroke = showCopiedFlash ? nsColor(hex: 0x34D399) : NSColor.white.withAlphaComponent(0.22)
+        stroke.setStroke()
+        clipPath.lineWidth = 1.0
+        clipPath.stroke()
+    }
+
+    override func onDirectTap() {
+        showCopiedFlash = true
+        needsDisplay = true
+        onTapCopy(item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            self?.showCopiedFlash = false
+            self?.needsDisplay = true
+        }
+    }
+
+    override func onDirectLongPress() {
+        onLongPressDelete(item)
+    }
+}
+
+@MainActor
+final class TouchBarTendederoClearButtonView: TouchBarTappableView {
+    private let onTap: () -> Void
+
+    init(onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        super.init(frame: NSRect(x: 0, y: 0, width: 32, height: 28))
+        configureDirectTouch()
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 32),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x26151E).setFill()
+        bg.fill()
+        nsColor(hex: 0xF43F5E, alpha: 0.45).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        if let img = NSImage(systemSymbolName: "trash.fill", accessibilityDescription: "Vaciar") {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            let styled = img.withSymbolConfiguration(cfg) ?? img
+            let size = NSSize(width: 13, height: 14)
+            let target = NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+            let tinted = NSImage(size: size, flipped: false) { r in
+                styled.draw(in: r)
+                nsColor(hex: 0xF43F5E).set()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: target)
+        }
+    }
+
+    override func onDirectTap() {
+        onTap()
+    }
+}
+
+@MainActor
+final class TendederoMenuStatusView: NSView {
+    private var count: Int = 0
+    private var isOpen = false
+    private var isHovered = false
+    private var trackingArea: NSTrackingArea?
+    var onClick: (() -> Void)?
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 42, height: 22))
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(count: Int, isOpen: Bool) {
+        self.count = count
+        self.isOpen = isOpen
+        needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 1, dy: 1.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        let bg = isHovered ? nsColor(hex: 0x1A2033, alpha: 0.96) : nsColor(hex: 0x0E121E, alpha: 0.88)
+        bg.setFill()
+        path.fill()
+        let border = isOpen ? nsColor(hex: 0x22D3EE, alpha: 0.75) : NSColor.white.withAlphaComponent(0.14)
+        border.setStroke()
+        path.lineWidth = 0.85
+        path.stroke()
+
+        let tint = count > 0 ? nsColor(hex: 0x22D3EE) : NSColor.white.withAlphaComponent(0.65)
+        if let img = NSImage(systemSymbolName: "paperclip", accessibilityDescription: "Tendedero") {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+            let styled = img.withSymbolConfiguration(cfg) ?? img
+            let size = NSSize(width: 12, height: 12)
+            let target = NSRect(x: 6, y: 5, width: size.width, height: size.height)
+            let tinted = NSImage(size: size, flipped: false) { r in
+                styled.draw(in: r)
+                tint.set()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: target)
+        }
+
+        let str = "\(count)" as NSString
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.0, weight: .bold),
+            .foregroundColor: count > 0 ? nsColor(hex: 0x34D399) : NSColor.white.withAlphaComponent(0.60),
+        ]
+        let size = str.size(withAttributes: attrs)
+        str.draw(at: NSPoint(x: bounds.width - size.width - 6, y: 5.2), withAttributes: attrs)
+    }
+}
+
+@MainActor
+final class ClotheslineCardView: NSView, NSDraggingSource {
+    private let item: TendederoItem
+    private let onCopy: (TendederoItem) -> Void
+    private let onDelete: (TendederoItem) -> Void
+    private var isHovered = false
+    private var showCopied = false
+    private var trackingArea: NSTrackingArea?
+    private var dragStartPoint: NSPoint?
+    private var didDrag = false
+
+    init(
+        item: TendederoItem,
+        onCopy: @escaping (TendederoItem) -> Void,
+        onDelete: @escaping (TendederoItem) -> Void
+    ) {
+        self.item = item
+        self.onCopy = onCopy
+        self.onDelete = onDelete
+        super.init(frame: NSRect(x: 0, y: 0, width: 92, height: 74))
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 92),
+            heightAnchor.constraint(equalToConstant: 74),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
+
+    override func mouseDown(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        // Top-right delete button zone when hovered
+        if isHovered && loc.x >= bounds.width - 20 && loc.y >= bounds.height - 24 {
+            onDelete(item)
+            return
+        }
+        dragStartPoint = loc
+        didDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = dragStartPoint, !didDrag else { return }
+        let loc = convert(event.locationInWindow, from: nil)
+        if hypot(loc.x - start.x, loc.y - start.y) > 5 {
+            didDrag = true
+            let dragItem = NSDraggingItem(pasteboardWriter: item.url as NSURL)
+            dragItem.setDraggingFrame(NSRect(x: 8, y: 4, width: 76, height: 54), contents: item.thumbnail)
+            beginDraggingSession(with: [dragItem], event: event, source: self)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if !didDrag && dragStartPoint != nil {
+            onCopy(item)
+            showCopied = true
+            needsDisplay = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+                self?.showCopied = false
+                self?.needsDisplay = true
+            }
+        }
+        dragStartPoint = nil
+        didDrag = false
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        return context == .outsideApplication ? .copy : .every
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Clothespin connector at top center
+        let pinRect = NSRect(x: (bounds.width - 6) / 2, y: bounds.height - 13, width: 6, height: 11)
+        nsColor(hex: 0xFBBF24).setFill()
+        NSBezierPath(roundedRect: pinRect, xRadius: 2, yRadius: 2).fill()
+
+        let inset: CGFloat = isHovered ? 2 : 5
+        let cardRect = NSRect(x: inset, y: 4, width: bounds.width - inset * 2, height: bounds.height - 15)
+        let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: 8, yRadius: 8)
+
+        NSGraphicsContext.saveGraphicsState()
+        cardPath.addClip()
+        nsColor(hex: 0x0B0F19, alpha: 0.96).setFill()
+        NSBezierPath(rect: cardRect).fill()
+        item.thumbnail.draw(in: cardRect.insetBy(dx: 2, dy: 2), from: .zero, operation: .sourceOver, fraction: 1.0)
+
+        if showCopied {
+            nsColor(hex: 0x10B981, alpha: 0.72).setFill()
+            NSBezierPath(rect: cardRect).fill()
+            let txt = "✓ Copiado" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 10, weight: .bold),
+                .foregroundColor: NSColor.white,
+            ]
+            let s = txt.size(withAttributes: attrs)
+            txt.draw(at: NSPoint(x: cardRect.midX - s.width / 2, y: cardRect.midY - s.height / 2), withAttributes: attrs)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let stroke = showCopied ? nsColor(hex: 0x34D399) : (isHovered ? nsColor(hex: 0x22D3EE) : NSColor.white.withAlphaComponent(0.24))
+        stroke.setStroke()
+        cardPath.lineWidth = isHovered ? 1.5 : 1.0
+        cardPath.stroke()
+
+        if isHovered {
+            let delRect = NSRect(x: bounds.width - 19, y: bounds.height - 23, width: 15, height: 15)
+            nsColor(hex: 0xF43F5E).setFill()
+            NSBezierPath(ovalIn: delRect).fill()
+            let xAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 9.5, weight: .bold),
+                .foregroundColor: NSColor.white,
+            ]
+            let xStr = "×" as NSString
+            let xs = xStr.size(withAttributes: xAttrs)
+            xStr.draw(at: NSPoint(x: delRect.midX - xs.width / 2, y: delRect.midY - xs.height / 2 - 0.5), withAttributes: xAttrs)
+        }
+    }
+}
+
+@MainActor
+final class ClotheslineRopeCanvasView: NSView {
+    let cardsStack = NSStackView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        cardsStack.orientation = .horizontal
+        cardsStack.spacing = 6
+        cardsStack.edgeInsets = NSEdgeInsets(top: 10, left: 16, bottom: 4, right: 16)
+        cardsStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(cardsStack)
+        NSLayoutConstraint.activate([
+            cardsStack.topAnchor.constraint(equalTo: topAnchor),
+            cardsStack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            cardsStack.centerXAnchor.constraint(equalTo: centerXAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Subtle pill backdrop + curved clothesline rope at top
+        let ropeY = bounds.height - 4
+        let rope = NSBezierPath()
+        rope.move(to: NSPoint(x: 8, y: ropeY))
+        rope.curve(
+            to: NSPoint(x: bounds.width - 8, y: ropeY),
+            controlPoint1: NSPoint(x: bounds.width * 0.3, y: ropeY - 6),
+            controlPoint2: NSPoint(x: bounds.width * 0.7, y: ropeY - 6)
+        )
+        NSColor.white.withAlphaComponent(0.55).setStroke()
+        rope.lineWidth = 1.6
+        rope.stroke()
+    }
+}
+
+@MainActor
+final class TendederoClotheslineController {
+    private let statusItem: NSStatusItem
+    private let statusView = TendederoMenuStatusView()
+    private let manager: TendederoManager
+    private var panel: NSPanel?
+    private let canvas = ClotheslineRopeCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 92))
+    private var isEnabled = true
+    private var isPanelVisible = false
+
+    init(manager: TendederoManager) {
+        self.manager = manager
+        statusItem = NSStatusBar.system.statusItem(withLength: 42)
+        statusItem.button?.addSubview(statusView)
+        statusItem.button?.frame = statusView.bounds
+        statusView.onClick = { [weak self] in
+            self?.togglePanel()
+        }
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        isEnabled = enabled
+        statusItem.isVisible = enabled
+        if !enabled {
+            hidePanel()
+        }
+    }
+
+    func update(items: [TendederoItem], hasNew: Bool) {
+        statusView.update(count: items.count, isOpen: isPanelVisible)
+        rebuildCards(items: items)
+        if hasNew && isEnabled && !items.isEmpty {
+            showPanel()
+        } else if items.isEmpty && isPanelVisible {
+            hidePanel()
+        } else if isPanelVisible {
+            positionPanel(itemCount: items.count)
+        }
+    }
+
+    func togglePanel() {
+        guard isEnabled else { return }
+        if isPanelVisible {
+            hidePanel()
+        } else {
+            showPanel()
+        }
+    }
+
+    func showPanel() {
+        guard isEnabled, !manager.items.isEmpty else { return }
+        if panel == nil {
+            let p = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 320, height: 92),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            p.level = .statusBar
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = false
+            p.contentView = canvas
+            panel = p
+        }
+        positionPanel(itemCount: manager.items.count)
+        panel?.orderFrontRegardless()
+        isPanelVisible = true
+        statusView.update(count: manager.items.count, isOpen: true)
+    }
+
+    func hidePanel() {
+        panel?.orderOut(nil)
+        isPanelVisible = false
+        statusView.update(count: manager.items.count, isOpen: false)
+    }
+
+    private func positionPanel(itemCount: Int) {
+        guard let panel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let count = max(1, min(8, itemCount))
+        let width = CGFloat(count * 98 + 32)
+        let height: CGFloat = 92
+        let visible = screen.visibleFrame
+        let x = visible.midX - (width / 2)
+        let y = visible.maxY - height - 2
+        panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+    }
+
+    private func rebuildCards(items: [TendederoItem]) {
+        for v in canvas.cardsStack.arrangedSubviews {
+            canvas.cardsStack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        for item in items.prefix(8) {
+            let card = ClotheslineCardView(
+                item: item,
+                onCopy: { [weak self] it in self?.manager.copyToClipboard(it) },
+                onDelete: { [weak self] it in self?.manager.deleteItem(it) }
+            )
+            canvas.cardsStack.addArrangedSubview(card)
+        }
+    }
+
+    func teardown() {
+        hidePanel()
+        NSStatusBar.system.removeStatusItem(statusItem)
+    }
+}
+
 @MainActor
 final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
     private enum TouchBarMode {
         case dock
         case spotify
         case volumePrecision
+        case tendedero
     }
 
     private let trayId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.tray")
     private let dockId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.dock")
+    private let tendederoBtnId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.tendedero.btn")
     private let monitorsId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.monitors")
+    private let tendederoBackId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.tendedero.back")
+    private let tendederoStripId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.tendedero.strip")
+    private let tendederoClearId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.tendedero.clear")
     private let spotifyBackId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.back")
     private let spotifyTrackId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.track")
     private let spotifyEqId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.eq")
@@ -1929,9 +2653,17 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
     private var volumeBackView: TouchBarSpotifyBackView!
     private var volumeExpandedView: TouchBarSpotifyVolumeView!
 
+    private let tendederoManager: TendederoManager
+    private var tendederoBtn: TouchBarTendederoButtonView!
+    private var tendederoBackView: TouchBarSpotifyBackView!
+    private let tendederoStack = NSStackView()
+    private let tendederoScrollView = NSScrollView()
+    private var tendederoClearBtn: TouchBarTendederoClearButtonView!
+
     private let onOpenPopover: (String) -> Void
 
-    init(onOpenPopover: @escaping (String) -> Void) {
+    init(tendederoManager: TendederoManager, onOpenPopover: @escaping (String) -> Void) {
+        self.tendederoManager = tendederoManager
         self.onOpenPopover = onOpenPopover
         super.init()
         netPill = TouchBarNetPillView(
@@ -1967,6 +2699,12 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
         spotifyLaunchView = TouchBarSpotifyLaunchView { [weak self] in self?.spotifyService.openSpotify() }
         volumeBackView = TouchBarSpotifyBackView { [weak self] in self?.showSpotifyMode() }
         volumeExpandedView = TouchBarSpotifyVolumeView(isExpanded: true)
+
+        tendederoBtn = TouchBarTendederoButtonView { [weak self] in self?.showTendederoMode() }
+        tendederoBackView = TouchBarSpotifyBackView { [weak self] in self?.showDockMode() }
+        tendederoClearBtn = TouchBarTendederoClearButtonView { [weak self] in self?.tendederoManager.clearAll() }
+
+        setupTendederoViews()
 
         spotifyService.onUpdate = { [weak self] state, artwork in
             guard let self else { return }
@@ -2008,6 +2746,51 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
             dockStack.bottomAnchor.constraint(equalTo: dockScrollView.contentView.bottomAnchor),
             dockStack.leadingAnchor.constraint(equalTo: dockScrollView.contentView.leadingAnchor),
         ])
+    }
+
+    private func setupTendederoViews() {
+        tendederoStack.orientation = .horizontal
+        tendederoStack.spacing = 6
+        tendederoStack.edgeInsets = NSEdgeInsets(top: 1, left: 4, bottom: 1, right: 6)
+        tendederoStack.translatesAutoresizingMaskIntoConstraints = false
+
+        tendederoScrollView.drawsBackground = false
+        tendederoScrollView.hasHorizontalScroller = false
+        tendederoScrollView.hasVerticalScroller = false
+        tendederoScrollView.allowedTouchTypes = [.direct]
+        tendederoScrollView.documentView = tendederoStack
+        tendederoScrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            tendederoScrollView.heightAnchor.constraint(equalToConstant: 30),
+            tendederoStack.heightAnchor.constraint(equalToConstant: 30),
+            tendederoStack.topAnchor.constraint(equalTo: tendederoScrollView.contentView.topAnchor),
+            tendederoStack.bottomAnchor.constraint(equalTo: tendederoScrollView.contentView.bottomAnchor),
+            tendederoStack.leadingAnchor.constraint(equalTo: tendederoScrollView.contentView.leadingAnchor),
+        ])
+    }
+
+    func updateTendedero(items: [TendederoItem]) {
+        tendederoBtn.update(count: items.count)
+        for v in tendederoStack.arrangedSubviews {
+            tendederoStack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        if items.isEmpty {
+            let emptyLabel = NSTextField(labelWithString: "Sin capturas recientes")
+            emptyLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+            emptyLabel.textColor = NSColor.white.withAlphaComponent(0.55)
+            tendederoStack.addArrangedSubview(emptyLabel)
+        } else {
+            for item in items {
+                let thumb = TouchBarTendederoThumbView(
+                    item: item,
+                    onTapCopy: { [weak self] it in self?.tendederoManager.copyToClipboard(it) },
+                    onLongPressDelete: { [weak self] it in self?.tendederoManager.deleteItem(it) }
+                )
+                tendederoStack.addArrangedSubview(thumb)
+            }
+        }
     }
 
     private func setupWorkspaceObservers() {
@@ -2103,8 +2886,16 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
         currentMode = .dock
         spotifyEqView.stopAnimation()
         spotifyService.stopObserving()
-        touchBar?.defaultItemIdentifiers = [dockId, monitorsId]
+        touchBar?.defaultItemIdentifiers = [dockId, tendederoBtnId, monitorsId]
         reloadDockItems()
+    }
+
+    func showTendederoMode() {
+        currentMode = .tendedero
+        spotifyEqView.stopAnimation()
+        spotifyService.stopObserving()
+        updateTendedero(items: tendederoManager.items)
+        touchBar?.defaultItemIdentifiers = [tendederoBackId, tendederoStripId, tendederoClearId]
     }
 
     func present() {
@@ -2114,7 +2905,7 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
         if touchBar == nil {
             let bar = NSTouchBar()
             bar.delegate = self
-            bar.defaultItemIdentifiers = [dockId, monitorsId]
+            bar.defaultItemIdentifiers = [dockId, tendederoBtnId, monitorsId]
             touchBar = bar
         }
 
@@ -2157,6 +2948,26 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
         if identifier == dockId {
             let item = NSCustomTouchBarItem(identifier: dockId)
             item.view = dockScrollView
+            return item
+        }
+        if identifier == tendederoBtnId {
+            let item = NSCustomTouchBarItem(identifier: tendederoBtnId)
+            item.view = tendederoBtn
+            return item
+        }
+        if identifier == tendederoBackId {
+            let item = NSCustomTouchBarItem(identifier: tendederoBackId)
+            item.view = tendederoBackView
+            return item
+        }
+        if identifier == tendederoStripId {
+            let item = NSCustomTouchBarItem(identifier: tendederoStripId)
+            item.view = tendederoScrollView
+            return item
+        }
+        if identifier == tendederoClearId {
+            let item = NSCustomTouchBarItem(identifier: tendederoClearId)
+            item.view = tendederoClearBtn
             return item
         }
         if identifier == monitorsId {
@@ -2366,15 +3177,19 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
 final class NovaBarDelegate: NSObject, NSApplicationDelegate {
     private var showMenuBar: Bool
     private var enableTouchBar: Bool
+    private var enableTendedero: Bool
     private var batteryMode: String
     private var menuBarController: MenuBarController?
     private var touchBarController: NovaTouchBarController?
+    private let tendederoManager = TendederoManager()
+    private var clotheslineController: TendederoClotheslineController?
     private let sampler = SystemMetricsSampler()
     private var timer: Timer?
 
-    init(showMenuBar: Bool, enableTouchBar: Bool, batteryMode: String) {
+    init(showMenuBar: Bool, enableTouchBar: Bool, enableTendedero: Bool, batteryMode: String) {
         self.showMenuBar = showMenuBar
         self.enableTouchBar = enableTouchBar
+        self.enableTendedero = enableTendedero
         self.batteryMode = batteryMode
     }
 
@@ -2401,7 +3216,7 @@ final class NovaBarDelegate: NSObject, NSApplicationDelegate {
         }
         menuBarController?.applyVisibility(showMonitors: showMenuBar, showBattery: showBatteryInMenuBar)
 
-        touchBarController = NovaTouchBarController { tab in
+        touchBarController = NovaTouchBarController(tendederoManager: tendederoManager) { tab in
             IPCEmitter.shared.send([
                 "type": "toggle-popover",
                 "tab": tab,
@@ -2410,6 +3225,14 @@ final class NovaBarDelegate: NSObject, NSApplicationDelegate {
         }
         touchBarController?.setBatteryVisible(showBatteryInTouchBar)
         touchBarController?.setEnabled(enableTouchBar)
+
+        clotheslineController = TendederoClotheslineController(manager: tendederoManager)
+        clotheslineController?.setEnabled(enableTendedero)
+        tendederoManager.onChange = { [weak self] items, hasNew in
+            self?.touchBarController?.updateTendedero(items: items)
+            self?.clotheslineController?.update(items: items, hasNew: hasNew)
+        }
+        tendederoManager.start()
 
         startStdinReader()
         startMetricsTimer()
@@ -2423,6 +3246,8 @@ final class NovaBarDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        tendederoManager.stop()
+        clotheslineController?.teardown()
         touchBarController?.teardown()
         menuBarController?.teardown()
     }
@@ -2482,6 +3307,10 @@ final class NovaBarDelegate: NSObject, NSApplicationDelegate {
                 enableTouchBar = touch
                 touchBarController?.setEnabled(touch)
             }
+            if let tend = payload["enableTendedero"] as? Bool {
+                enableTendedero = tend
+                clotheslineController?.setEnabled(tend)
+            }
         case "touchbar-present":
             if enableTouchBar {
                 touchBarController?.present()
@@ -2517,6 +3346,7 @@ func parseStringArg(_ prefix: String, defaultValue: String) -> String {
 
 let showMenuBarArg = parseBoolArg("--menu-bar=", defaultValue: true)
 let enableTouchBarArg = parseBoolArg("--touch-bar=", defaultValue: true)
+let enableTendederoArg = parseBoolArg("--tendedero=", defaultValue: true)
 let batteryModeRaw = parseStringArg("--battery-mode=", defaultValue: "both")
 let batteryModeArg = ["off", "menubar", "touchbar", "both"].contains(batteryModeRaw) ? batteryModeRaw : "both"
 
@@ -2526,6 +3356,7 @@ let app = MainActor.assumeIsolated {
     let delegate = NovaBarDelegate(
         showMenuBar: showMenuBarArg,
         enableTouchBar: enableTouchBarArg,
+        enableTendedero: enableTendederoArg,
         batteryMode: batteryModeArg
     )
     instance.delegate = delegate

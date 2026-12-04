@@ -69,6 +69,7 @@ function loadConfig(forceReload = false) {
     autoStart: false,
     showMenuBarMonitor: true,
     enableTouchBar: true,
+    enableTendedero: true,
     batteryMode: 'both',
   };
 
@@ -135,6 +136,12 @@ function refreshTrayMenu() {
       click: (item) => updateBarSettings({ enableTouchBar: item.checked })
     },
     {
+      label: 'Tendedero (Capturas en Soga + Touch Bar)',
+      type: 'checkbox',
+      checked: cfg.enableTendedero !== false,
+      click: (item) => updateBarSettings({ enableTendedero: item.checked })
+    },
+    {
       label: 'Batería',
       submenu: [
         { label: 'Ambas (Barra + Touch Bar)', type: 'radio', checked: batteryMode === 'both', click: () => updateBarSettings({ batteryMode: 'both' }) },
@@ -189,6 +196,9 @@ function updateBarSettings(settings) {
   if (typeof settings.enableTouchBar === 'boolean') {
     patch.enableTouchBar = settings.enableTouchBar;
   }
+  if (typeof settings.enableTendedero === 'boolean') {
+    patch.enableTendedero = settings.enableTendedero;
+  }
   if (typeof settings.batteryMode === 'string' && VALID_BATTERY_MODES.includes(settings.batteryMode)) {
     patch.batteryMode = settings.batteryMode;
   }
@@ -199,6 +209,7 @@ function updateBarSettings(settings) {
     cmd: 'config',
     showMenuBar: updated.showMenuBarMonitor !== false,
     enableTouchBar: updated.enableTouchBar !== false,
+    enableTendedero: updated.enableTendedero !== false,
     batteryMode,
   });
   refreshTrayMenu();
@@ -206,6 +217,7 @@ function updateBarSettings(settings) {
     mainWindow.webContents.send('bar-settings-updated', {
       showMenuBarMonitor: updated.showMenuBarMonitor !== false,
       enableTouchBar: updated.enableTouchBar !== false,
+      enableTendedero: updated.enableTendedero !== false,
       batteryMode,
     });
   }
@@ -733,6 +745,7 @@ function startBarHelper() {
   const args = [
     `--menu-bar=${config.showMenuBarMonitor !== false}`,
     `--touch-bar=${config.enableTouchBar !== false}`,
+    `--tendedero=${config.enableTendedero !== false}`,
     `--battery-mode=${batteryMode}`,
   ];
 
@@ -861,6 +874,7 @@ ipcMain.handle('get-app-status', () => {
     autoStart: config.autoStart,
     showMenuBarMonitor: config.showMenuBarMonitor !== false,
     enableTouchBar: config.enableTouchBar !== false,
+    enableTendedero: config.enableTendedero !== false,
     batteryMode: VALID_BATTERY_MODES.includes(config.batteryMode) ? config.batteryMode : 'both',
   };
 });
@@ -886,6 +900,7 @@ ipcMain.handle('set-bar-settings', (event, settings) => {
     success: true,
     showMenuBarMonitor: updated.showMenuBarMonitor !== false,
     enableTouchBar: updated.enableTouchBar !== false,
+    enableTendedero: updated.enableTendedero !== false,
     batteryMode: VALID_BATTERY_MODES.includes(updated.batteryMode) ? updated.batteryMode : 'both',
   };
 });
@@ -931,6 +946,27 @@ ipcMain.handle('quit-pock', () => {
         execFile('/usr/bin/pkill', ['-x', 'Pock'], () => finish());
       } else {
         finish();
+      }
+    });
+  });
+});
+
+ipcMain.handle('check-tendedero-status', () => {
+  return new Promise((resolve) => {
+    execFile('/usr/bin/pgrep', ['-x', 'Tendedero'], (err) => {
+      resolve({ running: !err });
+    });
+  });
+});
+
+ipcMain.handle('quit-tendedero', () => {
+  return new Promise((resolve) => {
+    execFile('/usr/bin/osascript', ['-e', 'tell application "Tendedero" to quit'], (err) => {
+      const finish = () => resolve({ success: true });
+      if (err) {
+        execFile('/usr/bin/pkill', ['-x', 'Tendedero'], () => finish());
+      } else {
+        setTimeout(finish, 300);
       }
     });
   });
