@@ -1,0 +1,671 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  Cpu, MemoryStick, Wifi, Search, X, Lock, Skull, Zap, ArrowDown, ArrowUp, RefreshCw, Activity,
+  Battery, BatteryCharging, Plug, HeartPulse, RotateCw, HardDrive, ExternalLink
+} from 'lucide-react';
+
+function formatSpeed(bps) {
+  const val = Number.isFinite(bps) && bps > 0 ? bps : 0;
+  if (val < 1024) return `${Math.round(val)} B/s`;
+  const kb = val / 1024;
+  if (kb < 1024) return `${kb >= 100 ? Math.round(kb) : kb.toFixed(1)} KB/s`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB/s`;
+  return `${(mb / 1024).toFixed(2)} GB/s`;
+}
+
+function formatMemory(bytes) {
+  const val = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  const mb = val / (1024 * 1024);
+  if (mb < 1024) return `${Math.round(mb)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+function formatDiskSpace(bytes) {
+  const val = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  const gb = val / 1e9;
+  if (gb >= 100) return `${Math.round(gb)} GB`;
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  return `${Math.round(val / 1e6)} MB`;
+}
+
+function formatMinutes(totalMin) {
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+  return `${m}m`;
+}
+
+function getCpuColor(pct) {
+  if (pct >= 80) return { text: 'text-rose-400', bar: 'bg-rose-500', glow: 'from-rose-500/20' };
+  if (pct >= 50) return { text: 'text-amber-400', bar: 'bg-amber-400', glow: 'from-amber-500/20' };
+  return { text: 'text-cyan-400', bar: 'bg-cyan-400', glow: 'from-cyan-500/20' };
+}
+
+function getRamColor(pct) {
+  if (pct >= 85) return { text: 'text-rose-400', bar: 'bg-rose-500', glow: 'from-rose-500/20' };
+  if (pct >= 65) return { text: 'text-amber-400', bar: 'bg-amber-400', glow: 'from-amber-500/20' };
+  return { text: 'text-violet-400', bar: 'bg-violet-400', glow: 'from-violet-500/20' };
+}
+
+function getBatteryColor(m) {
+  if (m.batteryCharging) return { text: 'text-emerald-400', bar: 'bg-emerald-400', glow: 'from-emerald-500/20' };
+  if ((m.batteryPct ?? 100) <= 20) return { text: 'text-rose-400', bar: 'bg-rose-500', glow: 'from-rose-500/20' };
+  if ((m.batteryPct ?? 100) <= 40) return { text: 'text-amber-400', bar: 'bg-amber-400', glow: 'from-amber-500/20' };
+  return { text: 'text-emerald-400', bar: 'bg-emerald-400', glow: 'from-emerald-500/20' };
+}
+
+function getBatteryStatusInfo(m) {
+  if (!m.batteryPresent) {
+    return { status: 'Corriente alterna', autonomy: 'Sin batería interna detectada' };
+  }
+  if (m.batteryPluggedIn && m.batteryCharged) {
+    return { status: 'Completamente cargada', autonomy: 'Conectada al cargador (100%)' };
+  }
+  if (m.batteryCharging) {
+    const autonomy = m.batteryTimeRemainingMin > 0
+      ? `Carga completa en ${formatMinutes(m.batteryTimeRemainingMin)}`
+      : 'Cargando batería...';
+    return { status: 'Cargando', autonomy };
+  }
+  if (m.batteryPluggedIn) {
+    return { status: 'Conectada a corriente', autonomy: 'Carga en espera / optimizada' };
+  }
+  const autonomy = m.batteryTimeRemainingMin > 0
+    ? `${formatMinutes(m.batteryTimeRemainingMin)} de autonomía`
+    : 'Calculando autonomía...';
+  return { status: 'En batería', autonomy };
+}
+
+function NetworkSparkline({ history }) {
+  const width = 356;
+  const height = 124;
+  const padX = 6;
+  const padY = 10;
+
+  const points = useMemo(() => {
+    const samples = history.length > 1 ? history : [{ downBps: 0, upBps: 0 }, { downBps: 0, upBps: 0 }];
+    const maxVal = Math.max(
+      1024,
+      ...samples.map((s) => Math.max(s.downBps || 0, s.upBps || 0))
+    );
+
+    const toCoords = (key) =>
+      samples.map((s, idx) => {
+        const x = padX + (idx / Math.max(1, samples.length - 1)) * (width - padX * 2);
+        const norm = Math.min(1, Math.max(0, (s[key] || 0) / maxVal));
+        const y = height - padY - norm * (height - padY * 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      });
+
+    const downPts = toCoords('downBps');
+    const upPts = toCoords('upBps');
+    const firstX = padX;
+    const lastX = width - padX;
+    const baseY = height - padY;
+    const downArea = `M ${firstX},${baseY} L ${downPts.join(' L ')} L ${lastX},${baseY} Z`;
+
+    return {
+      maxVal,
+      downLine: downPts.join(' '),
+      upLine: upPts.join(' '),
+      downArea,
+    };
+  }, [history]);
+
+  return (
+    <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-3">
+      <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-white/40 mb-2">
+        <span className="flex items-center gap-1.5">
+          <Activity size={12} className="text-cyan-400" />
+          Historial 60s
+        </span>
+        <span className="tabular-nums text-white/50">Pico: {formatSpeed(points.maxVal)}</span>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-[124px] overflow-visible">
+        <defs>
+          <linearGradient id="downAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.35" />
+            <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.0" />
+          </linearGradient>
+        </defs>
+        <line x1="6" y1={height / 2} x2={width - 6} y2={height / 2} stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
+        <path d={points.downArea} fill="url(#downAreaGrad)" />
+        <polyline
+          fill="none"
+          stroke="#22d3ee"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          points={points.downLine}
+        />
+        <polyline
+          fill="none"
+          stroke="#34d399"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          points={points.upLine}
+        />
+      </svg>
+    </div>
+  );
+}
+
+const MonitorPopover = () => {
+  const [tab, setTab] = useState('cpu');
+  const [metrics, setMetrics] = useState({
+    downBps: 0,
+    upBps: 0,
+    totalDownBytes: 0,
+    totalUpBytes: 0,
+    iface: 'en0',
+    cpuPct: 0,
+    ramPct: 0,
+    ramUsedBytes: 0,
+    ramTotalBytes: 16 * 1024 * 1024 * 1024,
+    batteryPresent: true,
+    batteryPct: 100,
+    batteryCharging: false,
+    batteryPluggedIn: false,
+    batteryCharged: false,
+    batteryTimeRemainingMin: -1,
+    batteryCycleCount: 0,
+    batteryHealthPct: 100,
+    batteryAdapterName: '',
+    batteryAdapterWatts: 0,
+    diskTotalBytes: 0,
+    diskUsedBytes: 0,
+    diskFreeBytes: 0,
+    diskPct: 0,
+  });
+  const [history, setHistory] = useState([]);
+  const [processes, setProcesses] = useState([]);
+  const [search, setSearch] = useState('');
+  const [confirmForcePid, setConfirmForcePid] = useState(null);
+  const [feedback, setFeedback] = useState(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const loadProcesses = useCallback(async (targetTab) => {
+    if (!window.electronAPI || (targetTab !== 'cpu' && targetTab !== 'ram')) return;
+    setIsRefreshing(true);
+    try {
+      const res = await window.electronAPI.getProcesses({ sortBy: targetTab, limit: 25 });
+      if (res?.ok) {
+        setProcesses(res.processes || []);
+      }
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!window.electronAPI) return;
+
+    window.electronAPI.getSystemMetrics().then((res) => {
+      if (res?.latest) setMetrics(res.latest);
+      if (res?.history) setHistory(res.history);
+    });
+
+    const offMetrics = window.electronAPI.onMetricsUpdate((payload) => {
+      if (payload?.latest) setMetrics(payload.latest);
+      if (payload?.history) setHistory(payload.history);
+    });
+
+    const offTab = window.electronAPI.onPopoverTab((nextTab) => {
+      if (['cpu', 'ram', 'net', 'battery'].includes(nextTab)) {
+        setTab(nextTab);
+        setConfirmForcePid(null);
+        setFeedback(null);
+      }
+    });
+
+    return () => {
+      offMetrics();
+      offTab();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && window.electronAPI) {
+        window.electronAPI.hidePopover();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'cpu' && tab !== 'ram') return;
+    loadProcesses(tab);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadProcesses(tab);
+      }
+    }, 1500);
+    return () => clearInterval(interval);
+  }, [tab, loadProcesses]);
+
+  useEffect(() => {
+    if (!confirmForcePid) return;
+    const t = setTimeout(() => setConfirmForcePid(null), 2500);
+    return () => clearTimeout(t);
+  }, [confirmForcePid]);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const t = setTimeout(() => setFeedback(null), 2800);
+    return () => clearTimeout(t);
+  }, [feedback]);
+
+  const handleKill = async (proc, signal) => {
+    if (!window.electronAPI || proc.protected) return;
+    if (signal === 'SIGKILL' && confirmForcePid !== proc.pid) {
+      setConfirmForcePid(proc.pid);
+      return;
+    }
+
+    setConfirmForcePid(null);
+    const res = await window.electronAPI.killProcess({ pid: proc.pid, signal });
+    if (res?.ok) {
+      setFeedback({ type: 'ok', text: `${proc.name} cerrado (${signal === 'SIGKILL' ? 'Forzado' : 'SIGTERM'})` });
+      loadProcesses(tab);
+    } else {
+      setFeedback({ type: 'err', text: res?.error || 'No se pudo terminar el proceso' });
+    }
+  };
+
+  const filteredProcesses = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return processes;
+    return processes.filter(
+      (p) => p.name.toLowerCase().includes(q) || String(p.pid).includes(q)
+    );
+  }, [processes, search]);
+
+  const cpuTheme = getCpuColor(metrics.cpuPct || 0);
+  const ramTheme = getRamColor(metrics.ramPct || 0);
+  const batTheme = getBatteryColor(metrics);
+  const batInfo = getBatteryStatusInfo(metrics);
+  const topGlow =
+    tab === 'cpu'
+      ? cpuTheme.glow
+      : tab === 'ram'
+      ? ramTheme.glow
+      : tab === 'battery'
+      ? batTheme.glow
+      : 'from-cyan-500/20';
+
+  return (
+    <div className="w-screen h-screen p-1.5 select-none overflow-hidden">
+      <div className="relative w-full h-full bg-[#090c14]/95 border border-white/15 rounded-2xl shadow-2xl backdrop-blur-2xl flex flex-col overflow-hidden text-white">
+        <div className={`pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b ${topGlow} to-transparent`} />
+
+        {/* Header + Segmented Tabs */}
+        <div className="relative z-10 px-3 pt-3 pb-2.5 border-b border-white/10 flex items-center gap-1.5">
+          <div className="flex-1 grid grid-cols-4 gap-1 p-1 bg-white/[0.04] border border-white/10 rounded-xl">
+            <button
+              onClick={() => setTab('cpu')}
+              className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
+                tab === 'cpu'
+                  ? 'bg-white/12 text-white shadow-sm'
+                  : 'text-white/50 hover:text-white/80'
+              }`}
+            >
+              <Cpu size={12} className={tab === 'cpu' ? cpuTheme.text : ''} />
+              <span>CPU</span>
+              <span className={`tabular-nums text-[9.5px] ${cpuTheme.text}`}>
+                {Math.round(metrics.cpuPct || 0)}%
+              </span>
+            </button>
+
+            <button
+              onClick={() => setTab('ram')}
+              className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
+                tab === 'ram'
+                  ? 'bg-white/12 text-white shadow-sm'
+                  : 'text-white/50 hover:text-white/80'
+              }`}
+            >
+              <MemoryStick size={12} className={tab === 'ram' ? ramTheme.text : ''} />
+              <span>RAM</span>
+              <span className={`tabular-nums text-[9.5px] ${ramTheme.text}`}>
+                {Math.round(metrics.ramPct || 0)}%
+              </span>
+            </button>
+
+            <button
+              onClick={() => setTab('net')}
+              className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
+                tab === 'net'
+                  ? 'bg-white/12 text-white shadow-sm'
+                  : 'text-white/50 hover:text-white/80'
+              }`}
+            >
+              <Wifi size={12} className={tab === 'net' ? 'text-cyan-400' : ''} />
+              <span>Red</span>
+            </button>
+
+            <button
+              onClick={() => setTab('battery')}
+              className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
+                tab === 'battery'
+                  ? 'bg-white/12 text-white shadow-sm'
+                  : 'text-white/50 hover:text-white/80'
+              }`}
+            >
+              {metrics.batteryCharging ? (
+                <BatteryCharging size={12} className={tab === 'battery' ? batTheme.text : 'text-emerald-400/70'} />
+              ) : (
+                <Battery size={12} className={tab === 'battery' ? batTheme.text : ''} />
+              )}
+              <span className={`tabular-nums text-[9.5px] ${tab === 'battery' ? batTheme.text : ''}`}>
+                {metrics.batteryPct ?? 100}%
+              </span>
+            </button>
+          </div>
+
+          <button
+            onClick={() => window.electronAPI?.hidePopover()}
+            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-white/50 hover:text-white transition-colors"
+            title="Cerrar (Esc)"
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        {/* Body */}
+        {tab === 'net' ? (
+          <div className="relative z-10 flex-1 p-3.5 flex flex-col gap-3 overflow-y-auto custom-scrollbar">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="bg-white/[0.04] border border-cyan-500/20 rounded-2xl p-3">
+                <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-cyan-400/80 mb-1">
+                  <ArrowDown size={12} />
+                  Descarga
+                </div>
+                <div className="text-xl font-black tabular-nums text-cyan-300">
+                  {formatSpeed(metrics.downBps)}
+                </div>
+                <div className="text-[10px] text-white/40 mt-1 tabular-nums">
+                  Sesión: {formatMemory(metrics.totalDownBytes)}
+                </div>
+              </div>
+
+              <div className="bg-white/[0.04] border border-emerald-500/20 rounded-2xl p-3">
+                <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-400/80 mb-1">
+                  <ArrowUp size={12} />
+                  Subida
+                </div>
+                <div className="text-xl font-black tabular-nums text-emerald-300">
+                  {formatSpeed(metrics.upBps)}
+                </div>
+                <div className="text-[10px] text-white/40 mt-1 tabular-nums">
+                  Sesión: {formatMemory(metrics.totalUpBytes)}
+                </div>
+              </div>
+            </div>
+
+            <NetworkSparkline history={history} />
+
+            <div className="mt-auto bg-white/[0.03] border border-white/10 rounded-xl px-3 py-2 flex items-center justify-between text-[11px]">
+              <span className="text-white/50">Interfaz activa</span>
+              <span className="font-mono font-bold text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded-md">
+                {metrics.iface || 'en0'}
+              </span>
+            </div>
+          </div>
+        ) : tab === 'battery' ? (
+          <div className="relative z-10 flex-1 p-3.5 flex flex-col gap-3 overflow-y-auto custom-scrollbar">
+            {/* Hero Battery Card */}
+            <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10 text-[10px] font-bold uppercase tracking-wider text-white/80">
+                  {metrics.batteryCharging ? (
+                    <Zap size={11} className="text-emerald-400" />
+                  ) : metrics.batteryPluggedIn ? (
+                    <Plug size={11} className="text-cyan-400" />
+                  ) : (
+                    <Battery size={11} className={batTheme.text} />
+                  )}
+                  {batInfo.status}
+                </span>
+                <span className={`text-3xl font-black tabular-nums ${batTheme.text}`}>
+                  {metrics.batteryPct ?? 100}%
+                </span>
+              </div>
+
+              <div className="h-2.5 w-full bg-white/10 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${batTheme.bar}`}
+                  style={{ width: `${Math.min(100, Math.max(3, metrics.batteryPct ?? 100))}%` }}
+                />
+              </div>
+
+              <div className="text-xs font-semibold text-white/75">
+                {batInfo.autonomy}
+              </div>
+            </div>
+
+            {/* Stats grid */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-3">
+                <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white/45 mb-1">
+                  <HeartPulse size={12} className="text-rose-400" />
+                  Salud
+                </div>
+                <div className="text-lg font-black tabular-nums text-white">
+                  {metrics.batteryHealthPct || 100}%
+                </div>
+                <div className="text-[10px] text-white/35 mt-0.5">Capacidad máxima</div>
+              </div>
+
+              <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-3">
+                <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white/45 mb-1">
+                  <RotateCw size={12} className="text-cyan-400" />
+                  Ciclos
+                </div>
+                <div className="text-lg font-black tabular-nums text-white">
+                  {metrics.batteryCycleCount ?? 0}
+                </div>
+                <div className="text-[10px] text-white/35 mt-0.5">Ciclos de carga</div>
+              </div>
+            </div>
+
+            <div className="bg-white/[0.03] border border-white/10 rounded-xl px-3 py-2 flex items-center justify-between text-[11px]">
+              <span className="text-white/50">Fuente de energía</span>
+              <span className="font-semibold text-emerald-300 truncate max-w-[210px]">
+                {metrics.batteryPluggedIn
+                  ? metrics.batteryAdapterName || `${metrics.batteryAdapterWatts || 65}W AC`
+                  : 'Batería interna'}
+              </span>
+            </div>
+
+            {/* Disk Usage Card (Clickable -> Mac Sai) */}
+            <button
+              onClick={() => window.electronAPI?.openMacSai?.()}
+              className="mt-auto w-full text-left bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-cyan-400/35 rounded-2xl p-3 space-y-2 transition-all group cursor-pointer"
+              title="Tocar para abrir Mac Sai"
+            >
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="flex items-center gap-1.5 font-bold text-white/80">
+                  <HardDrive size={13} className="text-cyan-400" />
+                  Disco Mac
+                </span>
+                <span className="flex items-center gap-1.5 tabular-nums font-bold text-cyan-300">
+                  {Math.round(metrics.diskPct || 0)}%
+                  <ExternalLink size={11} className="text-white/35 group-hover:text-cyan-300 transition-colors" />
+                </span>
+              </div>
+
+              <div className="h-2 w-full bg-white/10 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    (metrics.diskPct || 0) >= 85
+                      ? 'bg-rose-500'
+                      : (metrics.diskPct || 0) >= 70
+                      ? 'bg-amber-400'
+                      : 'bg-cyan-400'
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(3, metrics.diskPct || 0))}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-[10px] text-white/45 tabular-nums">
+                <span>
+                  {formatDiskSpace(metrics.diskUsedBytes)} / {formatDiskSpace(metrics.diskTotalBytes)} usados
+                </span>
+                <span className="text-cyan-300/75 group-hover:text-cyan-300 font-semibold">
+                  {formatDiskSpace(metrics.diskFreeBytes)} libres · Mac Sai
+                </span>
+              </div>
+            </button>
+          </div>
+        ) : (
+          <div className="relative z-10 flex-1 flex flex-col min-h-0 p-3.5 gap-2.5">
+            {/* Hero summary */}
+            <div className="bg-white/[0.04] border border-white/10 rounded-xl p-2.5">
+              <div className="flex items-center justify-between text-xs mb-1.5">
+                <span className="font-bold text-white/70">
+                  {tab === 'cpu' ? 'Uso total de CPU' : 'Memoria utilizada'}
+                </span>
+                <span className={`font-black tabular-nums ${tab === 'cpu' ? cpuTheme.text : ramTheme.text}`}>
+                  {tab === 'cpu'
+                    ? `${(metrics.cpuPct || 0).toFixed(1)}%`
+                    : `${formatMemory(metrics.ramUsedBytes)} / ${formatMemory(metrics.ramTotalBytes)}`}
+                </span>
+              </div>
+              <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    tab === 'cpu' ? cpuTheme.bar : ramTheme.bar
+                  }`}
+                  style={{
+                    width: `${Math.min(100, Math.max(2, tab === 'cpu' ? metrics.cpuPct || 0 : metrics.ramPct || 0))}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Search & Refresh */}
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/30" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filtrar proceso o PID..."
+                  className="w-full bg-white/[0.05] border border-white/10 rounded-xl py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-cyan-500/50"
+                />
+              </div>
+              <button
+                onClick={() => loadProcesses(tab)}
+                className="p-2 rounded-xl bg-white/[0.05] border border-white/10 hover:bg-white/10 text-white/60 hover:text-white transition-colors"
+                title="Actualizar lista"
+              >
+                <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} />
+              </button>
+            </div>
+
+            {feedback && (
+              <div
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border ${
+                  feedback.type === 'ok'
+                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                    : 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                }`}
+              >
+                {feedback.text}
+              </div>
+            )}
+
+            {/* Process list */}
+            <div className="flex-1 overflow-y-auto custom-scrollbar pr-1 space-y-1.5 min-h-0">
+              {filteredProcesses.map((proc) => {
+                const isConfirming = confirmForcePid === proc.pid;
+                return (
+                  <div
+                    key={proc.pid}
+                    className="group bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-white truncate" title={proc.command}>
+                          {proc.name}
+                        </span>
+                        <span className="text-[10px] font-mono text-white/35 tabular-nums shrink-0">
+                          #{proc.pid}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5 text-[10px] tabular-nums mt-0.5">
+                        <span className={tab === 'cpu' ? 'text-cyan-300 font-bold' : 'text-white/45'}>
+                          CPU {proc.cpu.toFixed(1)}%
+                        </span>
+                        <span className={tab === 'ram' ? 'text-violet-300 font-bold' : 'text-white/45'}>
+                          RAM {formatMemory(proc.memBytes)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {proc.protected ? (
+                      <span
+                        className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-[10px] font-semibold text-white/40"
+                        title="Proceso crítico protegido"
+                      >
+                        <Lock size={10} />
+                        Sistema
+                      </span>
+                    ) : (
+                      <div className="shrink-0 flex items-center gap-1">
+                        <button
+                          onClick={() => handleKill(proc, 'SIGTERM')}
+                          className="px-2 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/25 border border-amber-500/25 text-amber-300 text-[10px] font-bold flex items-center gap-1 transition-colors"
+                          title="Cerrar proceso (SIGTERM)"
+                        >
+                          <Skull size={11} />
+                          Matar
+                        </button>
+                        <button
+                          onClick={() => handleKill(proc, 'SIGKILL')}
+                          className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition-colors ${
+                            isConfirming
+                              ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
+                              : 'bg-rose-500/10 hover:bg-rose-500/25 border-rose-500/25 text-rose-300'
+                          }`}
+                          title="Forzar cierre inmediato (SIGKILL)"
+                        >
+                          <Zap size={10} />
+                          {isConfirming ? '¿Seguro?' : 'Forzar'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {filteredProcesses.length === 0 && (
+                <div className="py-12 text-center text-xs text-white/35">
+                  No hay procesos que coincidan con &ldquo;{search}&rdquo;
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
+            .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+            .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+            .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 10px; }
+            .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.22); }
+          `,
+        }}
+      />
+    </div>
+  );
+};
+
+export default MonitorPopover;

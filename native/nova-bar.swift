@@ -1,0 +1,2534 @@
+import AppKit
+import CoreGraphics
+import Darwin
+import Foundation
+import IOKit
+import IOKit.ps
+
+// MARK: - Telemetry Snapshot
+
+struct SystemMetrics {
+    var downBps: Double = 0
+    var upBps: Double = 0
+    var totalDownBytes: UInt64 = 0
+    var totalUpBytes: UInt64 = 0
+    var activeIface: String = "en0"
+    var cpuPct: Double = 0
+    var ramPct: Double = 0
+    var ramUsedBytes: UInt64 = 0
+    var ramTotalBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+
+    var batteryPresent: Bool = false
+    var batteryPct: Int = 100
+    var batteryCharging: Bool = false
+    var batteryPluggedIn: Bool = false
+    var batteryCharged: Bool = false
+    var batteryTimeRemainingMin: Int = -1
+    var batteryCycleCount: Int = 0
+    var batteryHealthPct: Int = 100
+    var batteryAdapterName: String = ""
+    var batteryAdapterWatts: Int = 0
+
+    var diskTotalBytes: UInt64 = 0
+    var diskUsedBytes: UInt64 = 0
+    var diskFreeBytes: UInt64 = 0
+    var diskPct: Double = 0
+
+    func toDictionary() -> [String: Any] {
+        return [
+            "type": "metrics",
+            "downBps": downBps,
+            "upBps": upBps,
+            "totalDownBytes": totalDownBytes,
+            "totalUpBytes": totalUpBytes,
+            "iface": activeIface,
+            "cpuPct": (cpuPct * 10).rounded() / 10,
+            "ramPct": (ramPct * 10).rounded() / 10,
+            "ramUsedBytes": ramUsedBytes,
+            "ramTotalBytes": ramTotalBytes,
+            "batteryPresent": batteryPresent,
+            "batteryPct": batteryPct,
+            "batteryCharging": batteryCharging,
+            "batteryPluggedIn": batteryPluggedIn,
+            "batteryCharged": batteryCharged,
+            "batteryTimeRemainingMin": batteryTimeRemainingMin,
+            "batteryCycleCount": batteryCycleCount,
+            "batteryHealthPct": batteryHealthPct,
+            "batteryAdapterName": batteryAdapterName,
+            "batteryAdapterWatts": batteryAdapterWatts,
+            "diskTotalBytes": diskTotalBytes,
+            "diskUsedBytes": diskUsedBytes,
+            "diskFreeBytes": diskFreeBytes,
+            "diskPct": (diskPct * 10).rounded() / 10,
+        ]
+    }
+}
+
+// MARK: - Formatting & Colors
+
+func formatCompactSpeed(_ bps: Double) -> String {
+    let safe = max(0, bps)
+    if safe < 1024 {
+        return String(format: "%3d B/s", Int(safe.rounded()))
+    }
+    let kb = safe / 1024.0
+    if kb < 1024 {
+        if kb >= 100 {
+            return String(format: "%3.0f KB/s", kb)
+        }
+        return String(format: "%.1f KB/s", kb)
+    }
+    let mb = kb / 1024.0
+    if mb < 1024 {
+        return String(format: "%.1f MB/s", mb)
+    }
+    let gb = mb / 1024.0
+    return String(format: "%.2f GB/s", gb)
+}
+
+func formatMinutesCompact(_ totalMin: Int) -> String {
+    let h = totalMin / 60
+    let m = totalMin % 60
+    if h > 0 {
+        return String(format: "%dh %02dm", h, m)
+    }
+    return "\(m)m"
+}
+
+func formatBatteryAutonomy(_ m: SystemMetrics) -> String {
+    if !m.batteryPresent { return "AC" }
+    if m.batteryPluggedIn && m.batteryCharged { return "Cargada" }
+    if m.batteryCharging {
+        if m.batteryTimeRemainingMin > 0 {
+            return "⚡\(formatMinutesCompact(m.batteryTimeRemainingMin))"
+        }
+        return "Cargando"
+    }
+    if m.batteryPluggedIn {
+        return "Enchuf."
+    }
+    if m.batteryTimeRemainingMin > 0 {
+        return formatMinutesCompact(m.batteryTimeRemainingMin)
+    }
+    return "Calc..."
+}
+
+func nsColor(hex: UInt32, alpha: CGFloat = 1.0) -> NSColor {
+    let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+    let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+    let b = CGFloat(hex & 0xFF) / 255.0
+    return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+}
+
+func cpuDynamicColor(_ pct: Double) -> NSColor {
+    if pct >= 80 { return nsColor(hex: 0xF43F5E) }
+    if pct >= 50 { return nsColor(hex: 0xFBBF24) }
+    return nsColor(hex: 0x38BDF8)
+}
+
+func ramDynamicColor(_ pct: Double) -> NSColor {
+    if pct >= 85 { return nsColor(hex: 0xF43F5E) }
+    if pct >= 65 { return nsColor(hex: 0xFBBF24) }
+    return nsColor(hex: 0xA78BFA)
+}
+
+func batteryDynamicColor(_ m: SystemMetrics) -> NSColor {
+    if m.batteryCharging { return nsColor(hex: 0x34D399) }
+    if m.batteryPct <= 20 { return nsColor(hex: 0xF43F5E) }
+    if m.batteryPct <= 40 { return nsColor(hex: 0xFBBF24) }
+    return nsColor(hex: 0x34D399)
+}
+
+// MARK: - JSON Stdout IPC
+
+final class IPCEmitter: @unchecked Sendable {
+    static let shared = IPCEmitter()
+    private let queue = DispatchQueue(label: "com.nova.mousefix.novabar.stdout")
+
+    func send(_ payload: [String: Any]) {
+        queue.async {
+            guard JSONSerialization.isValidJSONObject(payload),
+                  let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+                  let str = String(data: data, encoding: .utf8)
+            else { return }
+            print(str)
+            fflush(stdout)
+        }
+    }
+}
+
+// MARK: - Native C / Mach / IOKit Sampler
+
+final class SystemMetricsSampler {
+    private var prevUser: UInt64 = 0
+    private var prevSystem: UInt64 = 0
+    private var prevIdle: UInt64 = 0
+    private var prevNice: UInt64 = 0
+    private var hasPrevCpu = false
+
+    private var prevNetByIface: [String: (rx: UInt64, tx: UInt64)] = [:]
+    private var hasPrevNet = false
+    private var prevNetTime = Date()
+    private var totalDown: UInt64 = 0
+    private var totalUp: UInt64 = 0
+
+    func sample() -> SystemMetrics {
+        var m = SystemMetrics()
+        m.cpuPct = sampleCPU()
+        let (ramPct, ramUsed, ramTotal) = sampleRAM()
+        m.ramPct = ramPct
+        m.ramUsedBytes = ramUsed
+        m.ramTotalBytes = ramTotal
+
+        let (downBps, upBps, iface) = sampleNetwork()
+        m.downBps = downBps
+        m.upBps = upBps
+        m.totalDownBytes = totalDown
+        m.totalUpBytes = totalUp
+        m.activeIface = iface
+
+        sampleBattery(into: &m)
+        sampleDisk(into: &m)
+        return m
+    }
+
+    private func sampleCPU() -> Double {
+        var size = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.stride / MemoryLayout<integer_t>.stride)
+        var cpuInfo = host_cpu_load_info_data_t()
+        let result = withUnsafeMutablePointer(to: &cpuInfo) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(size)) { intPtr in
+                host_statistics64(mach_host_self(), HOST_CPU_LOAD_INFO, intPtr, &size)
+            }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+
+        let user = UInt64(cpuInfo.cpu_ticks.0)
+        let system = UInt64(cpuInfo.cpu_ticks.1)
+        let idle = UInt64(cpuInfo.cpu_ticks.2)
+        let nice = UInt64(cpuInfo.cpu_ticks.3)
+
+        defer {
+            prevUser = user
+            prevSystem = system
+            prevIdle = idle
+            prevNice = nice
+            hasPrevCpu = true
+        }
+
+        guard hasPrevCpu else { return 0 }
+        let dUser = user >= prevUser ? user - prevUser : 0
+        let dSys = system >= prevSystem ? system - prevSystem : 0
+        let dIdle = idle >= prevIdle ? idle - prevIdle : 0
+        let dNice = nice >= prevNice ? nice - prevNice : 0
+
+        let used = dUser + dSys + dNice
+        let total = used + dIdle
+        guard total > 0 else { return 0 }
+        return min(100.0, max(0.0, (Double(used) / Double(total)) * 100.0))
+    }
+
+    private func sampleRAM() -> (Double, UInt64, UInt64) {
+        let totalBytes = ProcessInfo.processInfo.physicalMemory
+        var pageSize: vm_size_t = 0
+        host_page_size(mach_host_self(), &pageSize)
+
+        var size = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
+        var vmStats = vm_statistics64_data_t()
+        let result = withUnsafeMutablePointer(to: &vmStats) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(size)) { intPtr in
+                host_statistics64(mach_host_self(), HOST_VM_INFO64, intPtr, &size)
+            }
+        }
+        guard result == KERN_SUCCESS else { return (0, 0, totalBytes) }
+
+        let internalPages = UInt64(vmStats.internal_page_count)
+        let purgeablePages = UInt64(vmStats.purgeable_count)
+        let appPages = internalPages >= purgeablePages ? internalPages - purgeablePages : 0
+        let wiredPages = UInt64(vmStats.wire_count)
+        let compressedPages = UInt64(vmStats.compressor_page_count)
+
+        let usedBytes = min(totalBytes, (appPages + wiredPages + compressedPages) * UInt64(pageSize))
+        let pct = totalBytes > 0 ? (Double(usedBytes) / Double(totalBytes)) * 100.0 : 0
+        return (min(100.0, max(0.0, pct)), usedBytes, totalBytes)
+    }
+
+    private func sampleNetwork() -> (Double, Double, String) {
+        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddrPtr) == 0, let firstAddr = ifaddrPtr else {
+            return (0, 0, "en0")
+        }
+        defer { freeifaddrs(ifaddrPtr) }
+
+        var currentCounters: [String: (rx: UInt64, tx: UInt64)] = [:]
+        var fallbackCounters: [String: (rx: UInt64, tx: UInt64)] = [:]
+
+        var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
+        while let current = ptr {
+            let flags = Int32(current.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+
+            if isUp && !isLoopback,
+               let addr = current.pointee.ifa_addr,
+               addr.pointee.sa_family == UInt8(AF_LINK),
+               let dataPtr = current.pointee.ifa_data
+            {
+                let name = String(cString: current.pointee.ifa_name)
+                let ifData = dataPtr.assumingMemoryBound(to: if_data.self).pointee
+                let rx = UInt64(ifData.ifi_ibytes)
+                let tx = UInt64(ifData.ifi_obytes)
+
+                if name.hasPrefix("en") {
+                    currentCounters[name] = (rx, tx)
+                } else {
+                    fallbackCounters[name] = (rx, tx)
+                }
+            }
+            ptr = current.pointee.ifa_next
+        }
+
+        let activeMap = currentCounters.isEmpty ? fallbackCounters : currentCounters
+        let now = Date()
+        let dt = max(0.2, now.timeIntervalSince(prevNetTime))
+
+        var deltaIn: UInt64 = 0
+        var deltaOut: UInt64 = 0
+        var topIface = activeMap.keys.sorted().first ?? "en0"
+        var topTraffic: UInt64 = 0
+
+        if hasPrevNet {
+            for (iface, cur) in activeMap {
+                guard let prev = prevNetByIface[iface] else { continue }
+                let dIn = cur.rx >= prev.rx ? (cur.rx - prev.rx) : (UInt64(UInt32.max) - prev.rx + cur.rx)
+                let dOut = cur.tx >= prev.tx ? (cur.tx - prev.tx) : (UInt64(UInt32.max) - prev.tx + cur.tx)
+                deltaIn += dIn
+                deltaOut += dOut
+                if dIn + dOut > topTraffic {
+                    topTraffic = dIn + dOut
+                    topIface = iface
+                }
+            }
+            totalDown += deltaIn
+            totalUp += deltaOut
+        }
+
+        prevNetByIface = activeMap
+        prevNetTime = now
+        hasPrevNet = true
+
+        return (Double(deltaIn) / dt, Double(deltaOut) / dt, topIface)
+    }
+
+    private func sampleBattery(into m: inout SystemMetrics) {
+        if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+           let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
+        {
+            for ps in list {
+                guard let desc = IOPSGetPowerSourceDescription(info, ps)?.takeUnretainedValue() as? [String: Any] else {
+                    continue
+                }
+                let type = desc[kIOPSTypeKey as String] as? String
+                if type != nil && type != kIOPSInternalBatteryType as String {
+                    continue
+                }
+
+                m.batteryPresent = true
+                let curCap = desc[kIOPSCurrentCapacityKey as String] as? Int ?? 100
+                let maxCap = max(1, desc[kIOPSMaxCapacityKey as String] as? Int ?? 100)
+                m.batteryPct = min(100, max(0, Int((Double(curCap) / Double(maxCap) * 100.0).rounded())))
+
+                let sourceState = desc[kIOPSPowerSourceStateKey as String] as? String
+                m.batteryPluggedIn = (sourceState == kIOPSACPowerValue as String)
+                m.batteryCharging = (desc[kIOPSIsChargingKey as String] as? Bool) ?? false
+                m.batteryCharged = (desc[kIOPSIsChargedKey as String] as? Bool) ?? false
+
+                if m.batteryCharging {
+                    let tFull = desc[kIOPSTimeToFullChargeKey as String] as? Int ?? -1
+                    m.batteryTimeRemainingMin = (tFull > 0 && tFull < 65535) ? tFull : -1
+                } else if !m.batteryPluggedIn {
+                    let tEmpty = desc[kIOPSTimeToEmptyKey as String] as? Int ?? -1
+                    m.batteryTimeRemainingMin = (tEmpty > 0 && tEmpty < 65535) ? tEmpty : -1
+                } else {
+                    m.batteryTimeRemainingMin = -1
+                }
+                break
+            }
+        }
+
+        // Read cycle count, battery health, and adapter info from AppleSmartBattery
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        if service != 0 {
+            defer { IOObjectRelease(service) }
+            var propsRef: Unmanaged<CFMutableDictionary>?
+            if IORegistryEntryCreateCFProperties(service, &propsRef, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+               let props = propsRef?.takeRetainedValue() as? [String: Any]
+            {
+                if let cycles = props["CycleCount"] as? Int {
+                    m.batteryCycleCount = cycles
+                }
+                let batteryData = props["BatteryData"] as? [String: Any]
+                let designCap = (batteryData?["DesignCapacity"] as? Int) ?? (props["DesignCapacity"] as? Int) ?? 0
+                let nominalCap = (batteryData?["NominalChargeCapacity"] as? Int)
+                    ?? (props["NominalChargeCapacity"] as? Int)
+                    ?? (batteryData?["AppleRawMaxCapacity"] as? Int)
+                    ?? 0
+                if designCap > 0 && nominalCap > 0 {
+                    m.batteryHealthPct = min(100, max(1, Int((Double(nominalCap) / Double(designCap) * 100.0).rounded())))
+                }
+                if let adapter = props["AdapterDetails"] as? [String: Any] {
+                    m.batteryAdapterName = (adapter["Name"] as? String) ?? ""
+                    m.batteryAdapterWatts = (adapter["Watts"] as? Int) ?? 0
+                }
+            }
+        }
+    }
+
+    private func sampleDisk(into m: inout SystemMetrics) {
+        let rootURL = URL(fileURLWithPath: "/")
+        let keys: Set<URLResourceKey> = [
+            .volumeTotalCapacityKey,
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey,
+        ]
+        guard let values = try? rootURL.resourceValues(forKeys: keys),
+              let total = values.volumeTotalCapacity, total > 0
+        else { return }
+
+        let totalBytes = UInt64(total)
+        let freeInt64 = values.volumeAvailableCapacityForImportantUsage
+            ?? values.volumeAvailableCapacity.map { Int64($0) }
+            ?? 0
+        let freeBytes = UInt64(max(0, freeInt64))
+        let usedBytes = totalBytes >= freeBytes ? (totalBytes - freeBytes) : 0
+
+        m.diskTotalBytes = totalBytes
+        m.diskFreeBytes = freeBytes
+        m.diskUsedBytes = usedBytes
+        m.diskPct = min(100.0, max(0.0, (Double(usedBytes) / Double(totalBytes)) * 100.0))
+    }
+}
+
+// MARK: - Menu Bar Custom Views
+
+@MainActor
+class MonitorPillView: NSView {
+    let tab: String
+    var onClick: ((String, NSRect) -> Void)?
+    private var isHovered = false
+    private var trackingArea: NSTrackingArea?
+
+    init(frame: NSRect, tab: String) {
+        self.tab = tab
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let win = window else { return }
+        onClick?(tab, win.frame)
+    }
+
+    func drawGlassPill(accent: NSColor) {
+        let rect = bounds.insetBy(dx: 1, dy: 1.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        let bg = isHovered ? nsColor(hex: 0x1A2033, alpha: 0.96) : nsColor(hex: 0x0E121E, alpha: 0.88)
+        bg.setFill()
+        path.fill()
+
+        let strokeColor = isHovered ? accent.withAlphaComponent(0.65) : NSColor.white.withAlphaComponent(0.14)
+        strokeColor.setStroke()
+        path.lineWidth = 0.85
+        path.stroke()
+    }
+}
+
+@MainActor
+final class MenuNetView: MonitorPillView {
+    private var downBps: Double = 0
+    private var upBps: Double = 0
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 88, height: 22), tab: "net")
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(down: Double, up: Double) {
+        downBps = down
+        upBps = up
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawGlassPill(accent: nsColor(hex: 0x22D3EE))
+
+        let monoFont = NSFont.monospacedDigitSystemFont(ofSize: 9.0, weight: .semibold)
+        let downAttrs: [NSAttributedString.Key: Any] = [
+            .font: monoFont,
+            .foregroundColor: nsColor(hex: 0x22D3EE),
+        ]
+        let upAttrs: [NSAttributedString.Key: Any] = [
+            .font: monoFont,
+            .foregroundColor: nsColor(hex: 0x34D399),
+        ]
+
+        let downStr = "↓ \(formatCompactSpeed(downBps))" as NSString
+        let upStr = "↑ \(formatCompactSpeed(upBps))" as NSString
+
+        downStr.draw(in: NSRect(x: 6, y: 10.2, width: bounds.width - 10, height: 11), withAttributes: downAttrs)
+        upStr.draw(in: NSRect(x: 6, y: 1.4, width: bounds.width - 10, height: 11), withAttributes: upAttrs)
+    }
+}
+
+@MainActor
+final class MenuStatView: MonitorPillView {
+    private let labelText: String
+    private var pct: Double = 0
+    private let colorFn: (Double) -> NSColor
+
+    init(tab: String, label: String, colorFn: @escaping (Double) -> NSColor) {
+        self.labelText = label
+        self.colorFn = colorFn
+        super.init(frame: NSRect(x: 0, y: 0, width: 64, height: 22), tab: tab)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(pct: Double) {
+        self.pct = pct
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let accent = colorFn(pct)
+        drawGlassPill(accent: accent)
+
+        let labelAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 8.5, weight: .bold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.60),
+        ]
+        let valAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold),
+            .foregroundColor: accent,
+        ]
+
+        (labelText as NSString).draw(at: NSPoint(x: 6, y: 7), withAttributes: labelAttrs)
+
+        let valText = "\(Int(pct.rounded()))%" as NSString
+        let valSize = valText.size(withAttributes: valAttrs)
+        valText.draw(at: NSPoint(x: bounds.width - valSize.width - 6, y: 6.2), withAttributes: valAttrs)
+
+        let trackRect = NSRect(x: 6, y: 3.2, width: bounds.width - 12, height: 2.3)
+        let trackPath = NSBezierPath(roundedRect: trackRect, xRadius: 1.15, yRadius: 1.15)
+        NSColor.white.withAlphaComponent(0.12).setFill()
+        trackPath.fill()
+
+        let fillWidth = max(2.3, trackRect.width * CGFloat(min(100, max(0, pct)) / 100.0))
+        let fillRect = NSRect(x: trackRect.minX, y: trackRect.minY, width: fillWidth, height: trackRect.height)
+        let fillPath = NSBezierPath(roundedRect: fillRect, xRadius: 1.15, yRadius: 1.15)
+        accent.setFill()
+        fillPath.fill()
+    }
+}
+
+@MainActor
+final class MenuBatteryView: MonitorPillView {
+    private var metrics = SystemMetrics()
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 78, height: 22), tab: "battery")
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(metrics: SystemMetrics) {
+        self.metrics = metrics
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let accent = batteryDynamicColor(metrics)
+        drawGlassPill(accent: accent)
+
+        // Small battery outline on top-left
+        let iconRect = NSRect(x: 6, y: 12.2, width: 11, height: 6)
+        let iconPath = NSBezierPath(roundedRect: iconRect, xRadius: 1.5, yRadius: 1.5)
+        NSColor.white.withAlphaComponent(0.55).setStroke()
+        iconPath.lineWidth = 0.9
+        iconPath.stroke()
+
+        let nubRect = NSRect(x: iconRect.maxX + 0.5, y: iconRect.minY + 1.8, width: 1.3, height: 2.4)
+        NSColor.white.withAlphaComponent(0.55).setFill()
+        NSBezierPath(rect: nubRect).fill()
+
+        let fillW = max(1.5, (iconRect.width - 2.4) * CGFloat(metrics.batteryPct) / 100.0)
+        let innerRect = NSRect(x: iconRect.minX + 1.2, y: iconRect.minY + 1.2, width: fillW, height: iconRect.height - 2.4)
+        accent.setFill()
+        NSBezierPath(roundedRect: innerRect, xRadius: 0.7, yRadius: 0.7).fill()
+
+        let pctPrefix = metrics.batteryCharging ? "⚡" : ""
+        let pctStr = "\(pctPrefix)\(metrics.batteryPct)%" as NSString
+        let pctAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .bold),
+            .foregroundColor: accent,
+        ]
+        let pctSize = pctStr.size(withAttributes: pctAttrs)
+        pctStr.draw(at: NSPoint(x: bounds.width - pctSize.width - 5.5, y: 10.5), withAttributes: pctAttrs)
+
+        let autoStr = formatBatteryAutonomy(metrics) as NSString
+        let autoAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 7.8, weight: .medium),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.68),
+        ]
+        let autoSize = autoStr.size(withAttributes: autoAttrs)
+        autoStr.draw(at: NSPoint(x: max(6, (bounds.width - autoSize.width) / 2), y: 2.2), withAttributes: autoAttrs)
+    }
+}
+
+@MainActor
+final class MenuBarController {
+    private let batteryItem: NSStatusItem
+    private let ramItem: NSStatusItem
+    private let cpuItem: NSStatusItem
+    private let netItem: NSStatusItem
+
+    private let batteryView = MenuBatteryView()
+    private let ramView = MenuStatView(tab: "ram", label: "RAM", colorFn: ramDynamicColor)
+    private let cpuView = MenuStatView(tab: "cpu", label: "CPU", colorFn: cpuDynamicColor)
+    private let netView = MenuNetView()
+
+    init(onSelect: @escaping (String, NSRect) -> Void) {
+        // Created right-to-left so visual order left-to-right is [Net] [CPU] [RAM] [Battery]
+        batteryItem = NSStatusBar.system.statusItem(withLength: 78)
+        ramItem = NSStatusBar.system.statusItem(withLength: 64)
+        cpuItem = NSStatusBar.system.statusItem(withLength: 64)
+        netItem = NSStatusBar.system.statusItem(withLength: 88)
+
+        batteryView.onClick = onSelect
+        ramView.onClick = onSelect
+        cpuView.onClick = onSelect
+        netView.onClick = onSelect
+
+        batteryItem.button?.addSubview(batteryView)
+        batteryItem.button?.frame = batteryView.bounds
+        ramItem.button?.addSubview(ramView)
+        ramItem.button?.frame = ramView.bounds
+        cpuItem.button?.addSubview(cpuView)
+        cpuItem.button?.frame = cpuView.bounds
+        netItem.button?.addSubview(netView)
+        netItem.button?.frame = netView.bounds
+    }
+
+    func update(metrics: SystemMetrics) {
+        netView.update(down: metrics.downBps, up: metrics.upBps)
+        cpuView.update(pct: metrics.cpuPct)
+        ramView.update(pct: metrics.ramPct)
+        batteryView.update(metrics: metrics)
+    }
+
+    func applyVisibility(showMonitors: Bool, showBattery: Bool) {
+        netItem.isVisible = showMonitors
+        cpuItem.isVisible = showMonitors
+        ramItem.isVisible = showMonitors
+        batteryItem.isVisible = showBattery
+    }
+
+    func teardown() {
+        NSStatusBar.system.removeStatusItem(netItem)
+        NSStatusBar.system.removeStatusItem(cpuItem)
+        NSStatusBar.system.removeStatusItem(ramItem)
+        NSStatusBar.system.removeStatusItem(batteryItem)
+    }
+}
+
+// MARK: - Touch Bar Interactive Base View
+
+@MainActor
+class TouchBarTappableView: NSView, NSGestureRecognizerDelegate {
+    private var lastTriggerTime: TimeInterval = 0
+    private var lastLongPressTime: TimeInterval = 0
+    private var clickRecognizer: NSClickGestureRecognizer?
+    private var pressRecognizer: NSPressGestureRecognizer?
+
+    func configureDirectTouch(enableLongPress: Bool = false) {
+        allowedTouchTypes = [.direct]
+        wantsLayer = true
+
+        let tap = NSClickGestureRecognizer(target: self, action: #selector(handleDirectTap(_:)))
+        tap.allowedTouchTypes = [.direct]
+        tap.numberOfTouchesRequired = 1
+        tap.delaysPrimaryMouseButtonEvents = false
+        tap.delegate = self
+        addGestureRecognizer(tap)
+        clickRecognizer = tap
+
+        if enableLongPress {
+            let press = NSPressGestureRecognizer(target: self, action: #selector(handleDirectPress(_:)))
+            press.allowedTouchTypes = [.direct]
+            press.numberOfTouchesRequired = 1
+            press.minimumPressDuration = 0.35
+            press.allowableMovement = 16
+            press.delaysPrimaryMouseButtonEvents = false
+            press.delegate = self
+            addGestureRecognizer(press)
+            pressRecognizer = press
+        }
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: NSGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: NSGestureRecognizer
+    ) -> Bool {
+        return true
+    }
+
+    @objc private func handleDirectTap(_ sender: NSClickGestureRecognizer) {
+        guard sender.state == .ended else { return }
+        triggerTapDebounced()
+    }
+
+    @objc private func handleDirectPress(_ sender: NSPressGestureRecognizer) {
+        guard sender.state == .began else { return }
+        lastLongPressTime = Date.timeIntervalSinceReferenceDate
+        if let click = clickRecognizer {
+            click.isEnabled = false
+            click.isEnabled = true
+        }
+        onDirectLongPress()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        triggerTapDebounced()
+    }
+
+    private func triggerTapDebounced() {
+        let now = Date.timeIntervalSinceReferenceDate
+        guard now - lastLongPressTime > 0.7 else { return }
+        guard now - lastTriggerTime > 0.22 else { return }
+        lastTriggerTime = now
+        onDirectTap()
+    }
+
+    func onDirectTap() {}
+    func onDirectLongPress() {}
+}
+
+// MARK: - Touch Bar Views & Controller (DFRFoundation)
+
+struct DockAppEntry {
+    let name: String
+    let bundleURL: URL?
+    let bundleId: String?
+    let icon: NSImage
+    let runningApp: NSRunningApplication?
+    let isPinned: Bool
+    let isActive: Bool
+}
+
+@MainActor
+final class TouchBarDockItemView: TouchBarTappableView {
+    private let entry: DockAppEntry
+    private let onTap: (DockAppEntry) -> Void
+    private let onLongPress: () -> Void
+
+    init(entry: DockAppEntry, onTap: @escaping (DockAppEntry) -> Void, onLongPress: @escaping () -> Void) {
+        self.entry = entry
+        self.onTap = onTap
+        self.onLongPress = onLongPress
+        super.init(frame: NSRect(x: 0, y: 0, width: 34, height: 30))
+        configureDirectTouch(enableLongPress: true)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 34),
+            heightAnchor.constraint(equalToConstant: 30),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if entry.isActive {
+            let bgRect = NSRect(x: 2, y: 2, width: 30, height: 26)
+            let path = NSBezierPath(roundedRect: bgRect, xRadius: 6, yRadius: 6)
+            NSColor.white.withAlphaComponent(0.14).setFill()
+            path.fill()
+        }
+
+        let iconRect = NSRect(x: 6, y: 6, width: 22, height: 22)
+        entry.icon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+
+        if entry.runningApp != nil {
+            let dotRect = NSRect(x: 15, y: 1.5, width: 4, height: 4)
+            let dotPath = NSBezierPath(ovalIn: dotRect)
+            let dotColor = entry.isActive ? nsColor(hex: 0x38BDF8) : NSColor.white.withAlphaComponent(0.75)
+            dotColor.setFill()
+            dotPath.fill()
+        }
+    }
+
+    override func onDirectTap() {
+        onTap(entry)
+    }
+
+    override func onDirectLongPress() {
+        onLongPress()
+    }
+}
+
+@MainActor
+final class TouchBarSeparatorView: NSView {
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 7, height: 30))
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 7),
+            heightAnchor.constraint(equalToConstant: 30),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let lineRect = NSRect(x: 3, y: 6, width: 1, height: 18)
+        NSColor.white.withAlphaComponent(0.24).setFill()
+        NSBezierPath(rect: lineRect).fill()
+    }
+}
+
+@MainActor
+final class TouchBarNetPillView: TouchBarTappableView {
+    private var downBps: Double = 0
+    private var upBps: Double = 0
+    private let onTap: () -> Void
+    private let onLongPress: () -> Void
+
+    init(onTap: @escaping () -> Void, onLongPress: @escaping () -> Void) {
+        self.onTap = onTap
+        self.onLongPress = onLongPress
+        super.init(frame: NSRect(x: 0, y: 0, width: 80, height: 28))
+        configureDirectTouch(enableLongPress: true)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 80),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(down: Double, up: Double) {
+        downBps = down
+        upBps = up
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x161B2A).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(0.14).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 8.8, weight: .semibold)
+        let dAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: nsColor(hex: 0x22D3EE)]
+        let uAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: nsColor(hex: 0x34D399)]
+
+        ("↓ \(formatCompactSpeed(downBps))" as NSString).draw(in: NSRect(x: 5, y: 13.5, width: 72, height: 12), withAttributes: dAttrs)
+        ("↑ \(formatCompactSpeed(upBps))" as NSString).draw(in: NSRect(x: 5, y: 2.5, width: 72, height: 12), withAttributes: uAttrs)
+    }
+
+    override func onDirectTap() {
+        onTap()
+    }
+
+    override func onDirectLongPress() {
+        onLongPress()
+    }
+}
+
+@MainActor
+final class TouchBarStatPillView: TouchBarTappableView {
+    private let title: String
+    private var pct: Double = 0
+    private let colorFn: (Double) -> NSColor
+    private let onTap: () -> Void
+    private let onLongPress: () -> Void
+
+    init(title: String, colorFn: @escaping (Double) -> NSColor, onTap: @escaping () -> Void, onLongPress: @escaping () -> Void) {
+        self.title = title
+        self.colorFn = colorFn
+        self.onTap = onTap
+        self.onLongPress = onLongPress
+        super.init(frame: NSRect(x: 0, y: 0, width: 60, height: 28))
+        configureDirectTouch(enableLongPress: true)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 60),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(pct: Double) {
+        self.pct = pct
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let accent = colorFn(pct)
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x161B2A).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(0.14).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 8.2, weight: .bold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.62),
+        ]
+        let valAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.0, weight: .bold),
+            .foregroundColor: accent,
+        ]
+
+        (title as NSString).draw(at: NSPoint(x: 5.5, y: 10), withAttributes: titleAttrs)
+        let valStr = "\(Int(pct.rounded()))%" as NSString
+        let valSize = valStr.size(withAttributes: valAttrs)
+        valStr.draw(at: NSPoint(x: bounds.width - valSize.width - 5.5, y: 9), withAttributes: valAttrs)
+
+        let trackRect = NSRect(x: 5.5, y: 4.2, width: bounds.width - 11, height: 2.5)
+        NSColor.white.withAlphaComponent(0.12).setFill()
+        NSBezierPath(roundedRect: trackRect, xRadius: 1.25, yRadius: 1.25).fill()
+
+        let fillW = max(2.5, trackRect.width * CGFloat(min(100, max(0, pct)) / 100.0))
+        let fillRect = NSRect(x: trackRect.minX, y: trackRect.minY, width: fillW, height: trackRect.height)
+        accent.setFill()
+        NSBezierPath(roundedRect: fillRect, xRadius: 1.25, yRadius: 1.25).fill()
+    }
+
+    override func onDirectTap() {
+        onTap()
+    }
+
+    override func onDirectLongPress() {
+        onLongPress()
+    }
+}
+
+@MainActor
+final class TouchBarBatteryPillView: TouchBarTappableView {
+    private var metrics = SystemMetrics()
+    private let onTap: () -> Void
+    private let onLongPress: () -> Void
+
+    init(onTap: @escaping () -> Void, onLongPress: @escaping () -> Void) {
+        self.onTap = onTap
+        self.onLongPress = onLongPress
+        super.init(frame: NSRect(x: 0, y: 0, width: 68, height: 28))
+        configureDirectTouch(enableLongPress: true)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 68),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(metrics: SystemMetrics) {
+        self.metrics = metrics
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let accent = batteryDynamicColor(metrics)
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x161B2A).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(0.14).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let pctPrefix = metrics.batteryCharging ? "⚡" : ""
+        let pctStr = "\(pctPrefix)\(metrics.batteryPct)%" as NSString
+        let pctAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.8, weight: .bold),
+            .foregroundColor: accent,
+        ]
+        let pctSize = pctStr.size(withAttributes: pctAttrs)
+        pctStr.draw(at: NSPoint(x: (bounds.width - pctSize.width) / 2, y: 12.5), withAttributes: pctAttrs)
+
+        let autoStr = formatBatteryAutonomy(metrics) as NSString
+        let autoAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 7.8, weight: .medium),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.68),
+        ]
+        let autoSize = autoStr.size(withAttributes: autoAttrs)
+        autoStr.draw(at: NSPoint(x: (bounds.width - autoSize.width) / 2, y: 3.5), withAttributes: autoAttrs)
+    }
+
+    override func onDirectTap() {
+        onTap()
+    }
+
+    override func onDirectLongPress() {
+        onLongPress()
+    }
+}
+
+// MARK: - Spotify Service & Touch Bar Views
+
+struct SpotifyState {
+    var isRunning: Bool = false
+    var isPlaying: Bool = false
+    var trackName: String = "Sin reproducción"
+    var artistName: String = "Spotify"
+    var artworkURL: String = ""
+    var durationSec: Double = 0
+    var positionSec: Double = 0
+}
+
+func formatTrackTime(_ seconds: Double) -> String {
+    let safe = max(0, Int(seconds.rounded()))
+    let m = safe / 60
+    let s = safe % 60
+    return String(format: "%d:%02d", m, s)
+}
+
+@MainActor
+final class SpotifyService {
+    private let scriptQueue = DispatchQueue(label: "com.nova.mousefix.spotify.osascript", qos: .userInitiated)
+    private var artworkCache: [String: NSImage] = [:]
+    private var inFlightArtworks = Set<String>()
+    private var pollTimer: Timer?
+    private var playbackObserver: NSObjectProtocol?
+    private(set) var state = SpotifyState()
+
+    var onUpdate: ((SpotifyState, NSImage?) -> Void)?
+
+    func startObserving() {
+        refresh()
+        if pollTimer == nil {
+            pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refresh()
+                }
+            }
+        }
+        if playbackObserver == nil {
+            playbackObserver = DistributedNotificationCenter.default().addObserver(
+                forName: NSNotification.Name("com.spotify.client.PlaybackStateChanged"),
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refresh()
+                }
+            }
+        }
+    }
+
+    func stopObserving() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        if let obs = playbackObserver {
+            DistributedNotificationCenter.default().removeObserver(obs)
+            playbackObserver = nil
+        }
+    }
+
+    private func isSpotifyRunning() -> Bool {
+        return !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
+    }
+
+    func refresh() {
+        guard isSpotifyRunning() else {
+            state = SpotifyState(isRunning: false)
+            onUpdate?(state, nil)
+            return
+        }
+
+        let script = """
+        tell application "Spotify"
+          set pState to (player state as string)
+          set tName to ""
+          set tArtist to ""
+          set tArt to ""
+          set tDur to 0
+          set tPos to 0
+          try
+            set tName to name of current track
+            set tArtist to artist of current track
+            set tArt to artwork url of current track
+            set tDur to duration of current track
+            set tPos to player position
+          end try
+          return pState & "|||" & tName & "|||" & tArtist & "|||" & tArt & "|||" & (tDur as string) & "|||" & (tPos as string)
+        end tell
+        """
+
+        scriptQueue.async { [weak self] in
+            guard let output = Self.runOsascript(script) else { return }
+            let parts = output.components(separatedBy: "|||")
+            guard parts.count >= 6 else { return }
+
+            let isPlaying = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "playing"
+            let trackName = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+            let artistName = parts[2].trimmingCharacters(in: .whitespacesAndNewlines)
+            let artworkURL = parts[3].trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawDur = Double(parts[4].replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            let rawPos = Double(parts[5].replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            let durationSec = rawDur > 1000 ? rawDur / 1000.0 : rawDur
+
+            let nextState = SpotifyState(
+                isRunning: true,
+                isPlaying: isPlaying,
+                trackName: trackName.isEmpty ? "Spotify" : trackName,
+                artistName: artistName.isEmpty ? "Listo para reproducir" : artistName,
+                artworkURL: artworkURL,
+                durationSec: max(0, durationSec),
+                positionSec: max(0, rawPos)
+            )
+
+            Task { @MainActor in
+                guard let self else { return }
+                self.state = nextState
+                let cachedImg = self.artworkCache[artworkURL]
+                self.onUpdate?(nextState, cachedImg)
+                if cachedImg == nil && !artworkURL.isEmpty {
+                    self.fetchArtwork(urlString: artworkURL)
+                }
+            }
+        }
+    }
+
+    func playPause() {
+        runCommand("tell application \"Spotify\" to playpause")
+    }
+
+    func nextTrack() {
+        runCommand("tell application \"Spotify\" to next track")
+    }
+
+    func previousTrack() {
+        runCommand("tell application \"Spotify\" to previous track")
+    }
+
+    func seek(toSeconds seconds: Double) {
+        let clamped = max(0, seconds)
+        runCommand(String(format: "tell application \"Spotify\" to set player position to %.2f", clamped))
+    }
+
+    func openSpotify() {
+        let appURL = URL(fileURLWithPath: "/Applications/Spotify.app")
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: appURL, configuration: config) { [weak self] _, _ in
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                self?.refresh()
+            }
+        }
+    }
+
+    private func runCommand(_ script: String) {
+        guard isSpotifyRunning() else {
+            openSpotify()
+            return
+        }
+        scriptQueue.async { [weak self] in
+            _ = Self.runOsascript(script)
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                self?.refresh()
+            }
+        }
+    }
+
+    private func fetchArtwork(urlString: String) {
+        guard !inFlightArtworks.contains(urlString), let url = URL(string: urlString) else { return }
+        inFlightArtworks.insert(urlString)
+
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            let image = data.flatMap { NSImage(data: $0) }
+            Task { @MainActor in
+                guard let self else { return }
+                self.inFlightArtworks.remove(urlString)
+                if let image {
+                    if self.artworkCache.count >= 16 {
+                        self.artworkCache.removeAll()
+                    }
+                    self.artworkCache[urlString] = image
+                    if self.state.artworkURL == urlString {
+                        self.onUpdate?(self.state, image)
+                    }
+                }
+            }
+        }.resume()
+    }
+
+    nonisolated private static func runOsascript(_ script: String) -> String? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        proc.arguments = ["-e", script]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0 else { return nil }
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            return String(data: data, encoding: .utf8)
+        } catch {
+            return nil
+        }
+    }
+}
+
+@MainActor
+final class TouchBarSpotifyBackView: TouchBarTappableView {
+    private let onTap: () -> Void
+
+    init(onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        super.init(frame: NSRect(x: 0, y: 0, width: 34, height: 28))
+        configureDirectTouch()
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 34),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x1A2234).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(0.16).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let chevron = NSBezierPath()
+        chevron.move(to: NSPoint(x: 19.5, y: 19.5))
+        chevron.line(to: NSPoint(x: 13.5, y: 14.0))
+        chevron.line(to: NSPoint(x: 19.5, y: 8.5))
+        chevron.lineWidth = 2.0
+        chevron.lineCapStyle = .round
+        chevron.lineJoinStyle = .round
+        NSColor.white.withAlphaComponent(0.9).setStroke()
+        chevron.stroke()
+    }
+
+    override func onDirectTap() {
+        onTap()
+    }
+}
+
+@MainActor
+final class TouchBarSpotifyTrackView: TouchBarTappableView {
+    private var state = SpotifyState()
+    private var artwork: NSImage?
+    private let onTap: () -> Void
+
+    init(onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        super.init(frame: NSRect(x: 0, y: 0, width: 194, height: 28))
+        configureDirectTouch()
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 194),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(state: SpotifyState, artwork: NSImage?) {
+        self.state = state
+        self.artwork = artwork
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x161B2A).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(0.12).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let artRect = NSRect(x: 4, y: 3, width: 22, height: 22)
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: artRect, xRadius: 4, yRadius: 4).addClip()
+        if let artwork {
+            artwork.draw(in: artRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+        } else {
+            nsColor(hex: 0x1DB954, alpha: 0.22).setFill()
+            NSBezierPath(rect: artRect).fill()
+            let noteAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+                .foregroundColor: nsColor(hex: 0x1DB954),
+            ]
+            ("♫" as NSString).draw(at: NSPoint(x: 9, y: 6.5), withAttributes: noteAttrs)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byTruncatingTail
+
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 10.0, weight: .semibold),
+            .foregroundColor: NSColor.white,
+            .paragraphStyle: para,
+        ]
+        let artistAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 8.5, weight: .regular),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.60),
+            .paragraphStyle: para,
+        ]
+
+        (state.trackName as NSString).draw(in: NSRect(x: 31, y: 13.5, width: bounds.width - 37, height: 12.5), withAttributes: titleAttrs)
+        (state.artistName as NSString).draw(in: NSRect(x: 31, y: 2.5, width: bounds.width - 37, height: 11.0), withAttributes: artistAttrs)
+    }
+
+    override func onDirectTap() {
+        onTap()
+    }
+}
+
+@MainActor
+final class TouchBarSpotifyIconButton: TouchBarTappableView {
+    enum Kind { case prev, playPause, next }
+    private let kind: Kind
+    private var isPlaying = false
+    private let onTap: () -> Void
+
+    init(kind: Kind, onTap: @escaping () -> Void) {
+        self.kind = kind
+        self.onTap = onTap
+        let w: CGFloat = (kind == .playPause) ? 38 : 32
+        super.init(frame: NSRect(x: 0, y: 0, width: w, height: 28))
+        configureDirectTouch()
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: w),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setPlaying(_ playing: Bool) {
+        if isPlaying != playing {
+            isPlaying = playing
+            needsDisplay = true
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        if kind == .playPause {
+            nsColor(hex: 0x1DB954).setFill()
+            bg.fill()
+        } else {
+            nsColor(hex: 0x161B2A).setFill()
+            bg.fill()
+            NSColor.white.withAlphaComponent(0.14).setStroke()
+            bg.lineWidth = 0.8
+            bg.stroke()
+        }
+
+        let symbolName: String
+        let tint: NSColor
+        switch kind {
+        case .prev:
+            symbolName = "backward.fill"
+            tint = .white
+        case .playPause:
+            symbolName = isPlaying ? "pause.fill" : "play.fill"
+            tint = .black
+        case .next:
+            symbolName = "forward.fill"
+            tint = .white
+        }
+
+        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            let styled = img.withSymbolConfiguration(cfg) ?? img
+            let size = NSSize(width: 14, height: 14)
+            let targetRect = NSRect(
+                x: (bounds.width - size.width) / 2,
+                y: (bounds.height - size.height) / 2,
+                width: size.width,
+                height: size.height
+            )
+            let tinted = NSImage(size: size, flipped: false) { drawRect in
+                styled.draw(in: drawRect)
+                tint.set()
+                drawRect.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: targetRect)
+        }
+    }
+
+    override func onDirectTap() {
+        onTap()
+    }
+}
+
+@MainActor
+final class TouchBarSpotifyScrubberView: NSView {
+    private var positionSec: Double = 0
+    private var durationSec: Double = 0
+    private let onSeek: (Double) -> Void
+
+    init(onSeek: @escaping (Double) -> Void) {
+        self.onSeek = onSeek
+        super.init(frame: NSRect(x: 0, y: 0, width: 128, height: 28))
+        allowedTouchTypes = [.direct]
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+
+        let tap = NSClickGestureRecognizer(target: self, action: #selector(handleScrub(_:)))
+        tap.allowedTouchTypes = [.direct]
+        addGestureRecognizer(tap)
+
+        let pan = NSPanGestureRecognizer(target: self, action: #selector(handleScrub(_:)))
+        pan.allowedTouchTypes = [.direct]
+        addGestureRecognizer(pan)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 210),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(position: Double, duration: Double) {
+        self.positionSec = position
+        self.durationSec = duration
+        needsDisplay = true
+    }
+
+    @objc private func handleScrub(_ recognizer: NSGestureRecognizer) {
+        guard durationSec > 0 else { return }
+        let loc = recognizer.location(in: self)
+        let trackLeft: CGFloat = 38
+        let trackRight: CGFloat = bounds.width - 38
+        let trackW = max(20, trackRight - trackLeft)
+        let ratio = min(1, max(0, (loc.x - trackLeft) / trackW))
+        let targetSec = Double(ratio) * durationSec
+        positionSec = targetSec
+        needsDisplay = true
+        if recognizer.state == .ended || recognizer is NSClickGestureRecognizer {
+            onSeek(targetSec)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x161B2A).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(0.12).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let timeAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.72),
+        ]
+
+        let curStr = formatTrackTime(positionSec) as NSString
+        curStr.draw(at: NSPoint(x: 6, y: 9), withAttributes: timeAttrs)
+
+        let durStr = formatTrackTime(durationSec) as NSString
+        let durSize = durStr.size(withAttributes: timeAttrs)
+        durStr.draw(at: NSPoint(x: bounds.width - durSize.width - 6, y: 9), withAttributes: timeAttrs)
+
+        let trackX: CGFloat = 38
+        let trackW = max(20, bounds.width - 76)
+        let trackRect = NSRect(x: trackX, y: 12.2, width: trackW, height: 3.6)
+        NSColor.white.withAlphaComponent(0.16).setFill()
+        NSBezierPath(roundedRect: trackRect, xRadius: 1.8, yRadius: 1.8).fill()
+
+        let progress = durationSec > 0 ? min(1, max(0, positionSec / durationSec)) : 0
+        let fillW = max(3.6, trackW * CGFloat(progress))
+        let fillRect = NSRect(x: trackX, y: 12.2, width: fillW, height: 3.6)
+        nsColor(hex: 0x1DB954).setFill()
+        NSBezierPath(roundedRect: fillRect, xRadius: 1.8, yRadius: 1.8).fill()
+
+        let knobX = trackX + fillW - 4
+        let knobRect = NSRect(x: min(trackX + trackW - 8, max(trackX, knobX)), y: 10, width: 8, height: 8)
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: knobRect).fill()
+    }
+}
+
+@MainActor
+final class TouchBarSpotifyLaunchView: TouchBarTappableView {
+    private let onTap: () -> Void
+
+    init(onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        super.init(frame: NSRect(x: 0, y: 0, width: 150, height: 28))
+        configureDirectTouch()
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 150),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x1DB954).setFill()
+        bg.fill()
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .bold),
+            .foregroundColor: NSColor.black,
+        ]
+        let str = "♫  Abrir Spotify" as NSString
+        let size = str.size(withAttributes: attrs)
+        str.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+    }
+
+    override func onDirectTap() {
+        onTap()
+    }
+}
+
+@MainActor
+final class TouchBarSpotifyEqualizerView: NSView {
+    private var isPlaying = false
+    private var phase: Double = 0
+    private var animTimer: Timer?
+    private var barHeights: [CGFloat] = [0.22, 0.30, 0.18, 0.26]
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 30, height: 28))
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 30),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setActive(_ active: Bool, isPlaying: Bool) {
+        self.isPlaying = isPlaying
+        if active && isPlaying {
+            startAnimation()
+        } else {
+            stopAnimation()
+            barHeights = [0.22, 0.28, 0.20, 0.25]
+            needsDisplay = true
+        }
+    }
+
+    private func startAnimation() {
+        guard animTimer == nil else { return }
+        animTimer = Timer.scheduledTimer(withTimeInterval: 0.10, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isPlaying else { return }
+                self.phase += 0.45
+                self.barHeights = [
+                    CGFloat(0.28 + 0.65 * abs(sin(self.phase * 1.1))),
+                    CGFloat(0.25 + 0.72 * abs(sin(self.phase * 1.6 + 1.1))),
+                    CGFloat(0.30 + 0.68 * abs(cos(self.phase * 1.3 + 0.6))),
+                    CGFloat(0.22 + 0.66 * abs(sin(self.phase * 1.9 + 2.2))),
+                ]
+                self.needsDisplay = true
+            }
+        }
+    }
+
+    func stopAnimation() {
+        animTimer?.invalidate()
+        animTimer = nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x161B2A).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(0.12).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let maxBarH: CGFloat = 16
+        let barW: CGFloat = 3.2
+        let gap: CGFloat = 2.6
+        let totalW = barW * 4 + gap * 3
+        let startX = (bounds.width - totalW) / 2
+        let baseY: CGFloat = 6
+
+        for i in 0..<4 {
+            let h = max(3, maxBarH * barHeights[i])
+            let x = startX + CGFloat(i) * (barW + gap)
+            let barRect = NSRect(x: x, y: baseY, width: barW, height: h)
+            let color = isPlaying ? nsColor(hex: i % 2 == 0 ? 0x1DB954 : 0x34D399) : NSColor.white.withAlphaComponent(0.32)
+            color.setFill()
+            NSBezierPath(roundedRect: barRect, xRadius: 1.5, yRadius: 1.5).fill()
+        }
+    }
+}
+
+@MainActor
+final class TouchBarSpotifyVolumeView: NSView, NSGestureRecognizerDelegate {
+    private var volume: Int = 50
+    private var isMuted: Bool = false
+    private let isExpanded: Bool
+    private let onLongPress: (() -> Void)?
+    private let volumeQueue = DispatchQueue(label: "com.nova.mousefix.volume.osascript", qos: .userInitiated)
+    private var lastSetAt: TimeInterval = 0
+    private var lastLongPressAt: TimeInterval = 0
+    private var tapRecognizer: NSClickGestureRecognizer?
+
+    init(isExpanded: Bool = false, onLongPress: (() -> Void)? = nil) {
+        self.isExpanded = isExpanded
+        self.onLongPress = onLongPress
+        let initialW: CGFloat = isExpanded ? 600 : 96
+        super.init(frame: NSRect(x: 0, y: 0, width: initialW, height: 28))
+        allowedTouchTypes = [.direct]
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+
+        let tap = NSClickGestureRecognizer(target: self, action: #selector(handleGesture(_:)))
+        tap.allowedTouchTypes = [.direct]
+        tap.delegate = self
+        addGestureRecognizer(tap)
+        tapRecognizer = tap
+
+        let pan = NSPanGestureRecognizer(target: self, action: #selector(handleGesture(_:)))
+        pan.allowedTouchTypes = [.direct]
+        pan.delegate = self
+        addGestureRecognizer(pan)
+
+        if !isExpanded && onLongPress != nil {
+            let press = NSPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+            press.allowedTouchTypes = [.direct]
+            press.numberOfTouchesRequired = 1
+            press.minimumPressDuration = 0.35
+            press.allowableMovement = 14
+            press.delaysPrimaryMouseButtonEvents = false
+            press.delegate = self
+            addGestureRecognizer(press)
+        }
+
+        if isExpanded {
+            NSLayoutConstraint.activate([
+                widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
+                heightAnchor.constraint(equalToConstant: 28),
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                widthAnchor.constraint(equalToConstant: 96),
+                heightAnchor.constraint(equalToConstant: 28),
+            ])
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: NSGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: NSGestureRecognizer
+    ) -> Bool {
+        return true
+    }
+
+    func syncState(volume: Int, isMuted: Bool) {
+        self.volume = volume
+        self.isMuted = isMuted
+        needsDisplay = true
+    }
+
+    var currentVolumeState: (Int, Bool) { (volume, isMuted) }
+
+    func refresh() {
+        volumeQueue.async { [weak self] in
+            guard let out = Self.runOsascript("output volume of (get volume settings) & \",\" & output muted of (get volume settings)") else {
+                return
+            }
+            let parts = out.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: ",")
+            guard parts.count >= 2 else { return }
+            let vol = Int(parts[0].trimmingCharacters(in: .whitespacesAndNewlines)) ?? 50
+            let muted = parts[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+            Task { @MainActor in
+                guard let self else { return }
+                if Date.timeIntervalSinceReferenceDate - self.lastSetAt > 0.5 {
+                    self.volume = min(100, max(0, vol))
+                    self.isMuted = muted
+                    self.needsDisplay = true
+                }
+            }
+        }
+    }
+
+    @objc private func handleLongPress(_ recognizer: NSPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        lastLongPressAt = Date.timeIntervalSinceReferenceDate
+        if let tap = tapRecognizer {
+            tap.isEnabled = false
+            tap.isEnabled = true
+        }
+        onLongPress?()
+    }
+
+    @objc private func handleGesture(_ recognizer: NSGestureRecognizer) {
+        if Date.timeIntervalSinceReferenceDate - lastLongPressAt < 0.6 { return }
+        let loc = recognizer.location(in: self)
+
+        if recognizer is NSClickGestureRecognizer && loc.x < 28 {
+            isMuted.toggle()
+            lastSetAt = Date.timeIntervalSinceReferenceDate
+            needsDisplay = true
+            let nextMuted = isMuted
+            volumeQueue.async {
+                _ = Self.runOsascript("set volume output muted \(nextMuted)")
+            }
+            return
+        }
+
+        let sliderLeft: CGFloat = 30
+        let sliderRight: CGFloat = isExpanded ? bounds.width - 46 : bounds.width - 8
+        let sliderW = max(20, sliderRight - sliderLeft)
+        let ratio = min(1, max(0, (loc.x - sliderLeft) / sliderW))
+        let newVol = Int((ratio * 100).rounded())
+
+        volume = newVol
+        if newVol > 0 && isMuted { isMuted = false }
+        lastSetAt = Date.timeIntervalSinceReferenceDate
+        needsDisplay = true
+
+        if recognizer.state == .ended || recognizer is NSClickGestureRecognizer {
+            volumeQueue.async {
+                _ = Self.runOsascript("set volume output volume \(newVol)")
+            }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x161B2A).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(isExpanded ? 0.22 : 0.12).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let symbolName = isMuted || volume == 0 ? "speaker.slash.fill" : (volume < 45 ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
+        let iconTint = isMuted ? nsColor(hex: 0xF43F5E) : nsColor(hex: 0x38BDF8)
+        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Volumen") {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            let styled = img.withSymbolConfiguration(cfg) ?? img
+            let size = NSSize(width: 14, height: 14)
+            let target = NSRect(x: 8, y: 7, width: size.width, height: size.height)
+            let tinted = NSImage(size: size, flipped: false) { r in
+                styled.draw(in: r)
+                iconTint.set()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: target)
+        }
+
+        let trackX: CGFloat = 30
+        let rightMargin: CGFloat = isExpanded ? 46 : 8
+        let trackW = max(20, bounds.width - trackX - rightMargin)
+        let trackH: CGFloat = isExpanded ? 5.0 : 3.6
+        let trackY: CGFloat = (bounds.height - trackH) / 2
+        let trackRect = NSRect(x: trackX, y: trackY, width: trackW, height: trackH)
+        NSColor.white.withAlphaComponent(0.16).setFill()
+        NSBezierPath(roundedRect: trackRect, xRadius: trackH / 2, yRadius: trackH / 2).fill()
+
+        let pct = isMuted ? 0 : CGFloat(volume) / 100.0
+        let fillW = max(trackH, trackW * pct)
+        let fillRect = NSRect(x: trackX, y: trackY, width: fillW, height: trackH)
+        (isMuted ? nsColor(hex: 0xF43F5E) : nsColor(hex: 0x38BDF8)).setFill()
+        NSBezierPath(roundedRect: fillRect, xRadius: trackH / 2, yRadius: trackH / 2).fill()
+
+        let knobSize: CGFloat = isExpanded ? 11 : 8
+        let knobX = trackX + fillW - (knobSize / 2)
+        let knobRect = NSRect(
+            x: min(trackX + trackW - knobSize, max(trackX, knobX)),
+            y: (bounds.height - knobSize) / 2,
+            width: knobSize,
+            height: knobSize
+        )
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: knobRect).fill()
+
+        if isExpanded {
+            let pctStr = (isMuted ? "Mute" : "\(volume)%") as NSString
+            let pctAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold),
+                .foregroundColor: isMuted ? nsColor(hex: 0xF43F5E) : nsColor(hex: 0x38BDF8),
+            ]
+            let size = pctStr.size(withAttributes: pctAttrs)
+            pctStr.draw(at: NSPoint(x: bounds.width - size.width - 10, y: 7.5), withAttributes: pctAttrs)
+        }
+    }
+
+    nonisolated private static func runOsascript(_ script: String) -> String? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        proc.arguments = ["-e", script]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0 else { return nil }
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            return String(data: data, encoding: .utf8)
+        } catch {
+            return nil
+        }
+    }
+}
+
+@MainActor
+final class TouchBarEqMacButtonView: TouchBarTappableView {
+    private let onTap: () -> Void
+
+    init(onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        super.init(frame: NSRect(x: 0, y: 0, width: 34, height: 28))
+        configureDirectTouch()
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 34),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x161B2A).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(0.14).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 9.5, weight: .bold),
+            .foregroundColor: nsColor(hex: 0xA78BFA),
+        ]
+        let str = "EQ" as NSString
+        let size = str.size(withAttributes: attrs)
+        str.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+    }
+
+    override func onDirectTap() {
+        onTap()
+    }
+}
+
+@MainActor
+final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
+    private enum TouchBarMode {
+        case dock
+        case spotify
+        case volumePrecision
+    }
+
+    private let trayId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.tray")
+    private let dockId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.dock")
+    private let monitorsId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.monitors")
+    private let spotifyBackId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.back")
+    private let spotifyTrackId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.track")
+    private let spotifyEqId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.eq")
+    private let spotifyControlsId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.controls")
+    private let spotifyScrubberId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.scrubber")
+    private let spotifyVolumeId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.volume")
+    private let spotifyEqAppId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.eqapp")
+    private let spotifyLaunchId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.spotify.launch")
+    private let volumeBackId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.volume.back")
+    private let volumeExpandedId = NSTouchBarItem.Identifier("com.nova.mousefix.touchbar.volume.expanded")
+
+    private var touchBar: NSTouchBar?
+    private var trayItem: NSCustomTouchBarItem?
+    private var isEnabled = false
+    private var showBattery = true
+    private var currentMode: TouchBarMode = .dock
+    private var dockPlistModDate: Date?
+    private var cachedPinned: [(name: String, url: URL, bundleId: String?, icon: NSImage)] = []
+
+    private let dockStack = NSStackView()
+    private let dockScrollView = NSScrollView()
+    private var netPill: TouchBarNetPillView!
+    private var cpuPill: TouchBarStatPillView!
+    private var ramPill: TouchBarStatPillView!
+    private var batteryPill: TouchBarBatteryPillView!
+
+    private let spotifyService = SpotifyService()
+    private var spotifyBackView: TouchBarSpotifyBackView!
+    private var spotifyTrackView: TouchBarSpotifyTrackView!
+    private var spotifyEqView: TouchBarSpotifyEqualizerView!
+    private var spotifyPrevBtn: TouchBarSpotifyIconButton!
+    private var spotifyPlayBtn: TouchBarSpotifyIconButton!
+    private var spotifyNextBtn: TouchBarSpotifyIconButton!
+    private var spotifyScrubberView: TouchBarSpotifyScrubberView!
+    private var spotifyVolumeView: TouchBarSpotifyVolumeView!
+    private var spotifyEqAppBtn: TouchBarEqMacButtonView!
+    private var spotifyLaunchView: TouchBarSpotifyLaunchView!
+    private var volumeBackView: TouchBarSpotifyBackView!
+    private var volumeExpandedView: TouchBarSpotifyVolumeView!
+
+    private let onOpenPopover: (String) -> Void
+
+    init(onOpenPopover: @escaping (String) -> Void) {
+        self.onOpenPopover = onOpenPopover
+        super.init()
+        netPill = TouchBarNetPillView(
+            onTap: { [weak self] in self?.minimizeToSystemControls() },
+            onLongPress: { [weak self] in self?.onOpenPopover("net") }
+        )
+        cpuPill = TouchBarStatPillView(
+            title: "CPU",
+            colorFn: cpuDynamicColor,
+            onTap: { [weak self] in self?.minimizeToSystemControls() },
+            onLongPress: { [weak self] in self?.onOpenPopover("cpu") }
+        )
+        ramPill = TouchBarStatPillView(
+            title: "RAM",
+            colorFn: ramDynamicColor,
+            onTap: { [weak self] in self?.minimizeToSystemControls() },
+            onLongPress: { [weak self] in self?.onOpenPopover("ram") }
+        )
+        batteryPill = TouchBarBatteryPillView(
+            onTap: { [weak self] in self?.minimizeToSystemControls() },
+            onLongPress: { [weak self] in self?.onOpenPopover("battery") }
+        )
+
+        spotifyBackView = TouchBarSpotifyBackView { [weak self] in self?.showDockMode() }
+        spotifyTrackView = TouchBarSpotifyTrackView { [weak self] in self?.spotifyService.openSpotify() }
+        spotifyEqView = TouchBarSpotifyEqualizerView()
+        spotifyPrevBtn = TouchBarSpotifyIconButton(kind: .prev) { [weak self] in self?.spotifyService.previousTrack() }
+        spotifyPlayBtn = TouchBarSpotifyIconButton(kind: .playPause) { [weak self] in self?.spotifyService.playPause() }
+        spotifyNextBtn = TouchBarSpotifyIconButton(kind: .next) { [weak self] in self?.spotifyService.nextTrack() }
+        spotifyScrubberView = TouchBarSpotifyScrubberView { [weak self] sec in self?.spotifyService.seek(toSeconds: sec) }
+        spotifyVolumeView = TouchBarSpotifyVolumeView(isExpanded: false) { [weak self] in self?.showVolumePrecisionMode() }
+        spotifyEqAppBtn = TouchBarEqMacButtonView { [weak self] in self?.openEqMac() }
+        spotifyLaunchView = TouchBarSpotifyLaunchView { [weak self] in self?.spotifyService.openSpotify() }
+        volumeBackView = TouchBarSpotifyBackView { [weak self] in self?.showSpotifyMode() }
+        volumeExpandedView = TouchBarSpotifyVolumeView(isExpanded: true)
+
+        spotifyService.onUpdate = { [weak self] state, artwork in
+            guard let self else { return }
+            self.spotifyTrackView.update(state: state, artwork: artwork)
+            self.spotifyPlayBtn.setPlaying(state.isPlaying)
+            self.spotifyEqView.setActive(self.currentMode == .spotify && state.isRunning, isPlaying: state.isPlaying)
+            self.spotifyScrubberView.update(position: state.positionSec, duration: state.durationSec)
+            if self.currentMode == .spotify {
+                let desired: [NSTouchBarItem.Identifier] = state.isRunning
+                    ? [self.spotifyBackId, self.spotifyTrackId, self.spotifyEqId, self.spotifyControlsId, self.spotifyScrubberId, self.spotifyVolumeId, self.spotifyEqAppId]
+                    : [self.spotifyBackId, self.spotifyLaunchId, self.spotifyVolumeId, self.spotifyEqAppId]
+                if self.touchBar?.defaultItemIdentifiers != desired {
+                    self.touchBar?.defaultItemIdentifiers = desired
+                }
+            }
+        }
+
+        setupDockViews()
+        setupWorkspaceObservers()
+    }
+
+    private func setupDockViews() {
+        dockStack.orientation = .horizontal
+        dockStack.spacing = 4
+        dockStack.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 6)
+        dockStack.translatesAutoresizingMaskIntoConstraints = false
+
+        dockScrollView.drawsBackground = false
+        dockScrollView.hasHorizontalScroller = false
+        dockScrollView.hasVerticalScroller = false
+        dockScrollView.allowedTouchTypes = [.direct]
+        dockScrollView.documentView = dockStack
+        dockScrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            dockScrollView.heightAnchor.constraint(equalToConstant: 30),
+            dockStack.heightAnchor.constraint(equalToConstant: 30),
+            dockStack.topAnchor.constraint(equalTo: dockScrollView.contentView.topAnchor),
+            dockStack.bottomAnchor.constraint(equalTo: dockScrollView.contentView.bottomAnchor),
+            dockStack.leadingAnchor.constraint(equalTo: dockScrollView.contentView.leadingAnchor),
+        ])
+    }
+
+    private func setupWorkspaceObservers() {
+        let nc = NSWorkspace.shared.notificationCenter
+        let names: [NSNotification.Name] = [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+            NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.didHideApplicationNotification,
+            NSWorkspace.didUnhideApplicationNotification,
+        ]
+        for name in names {
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.reloadDockItems()
+                }
+            }
+        }
+
+        nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isEnabled else { return }
+                self.present()
+            }
+        }
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        isEnabled = enabled
+        if enabled {
+            registerTrayIfNeeded()
+            reloadDockItems()
+            present()
+        } else {
+            dismiss()
+        }
+    }
+
+    func setBatteryVisible(_ visible: Bool) {
+        showBattery = visible
+        batteryPill.isHidden = !visible
+    }
+
+    private func registerTrayIfNeeded() {
+        if trayItem == nil {
+            let item = NSCustomTouchBarItem(identifier: trayId)
+            let btn = NSButton(title: "", target: self, action: #selector(trayTapped))
+            if let img = NSImage(systemSymbolName: "square.grid.2x2.fill", accessibilityDescription: "MOUSE FIX") {
+                btn.image = img
+                btn.contentTintColor = nsColor(hex: 0x38BDF8)
+            } else {
+                btn.title = "MF"
+            }
+            btn.bezelColor = nsColor(hex: 0x161B2A)
+            item.view = btn
+            trayItem = item
+            NSTouchBarItem.addSystemTrayItem(item)
+        }
+        DFRElementSetControlStripPresenceForIdentifier(trayId, true)
+    }
+
+    @objc private func trayTapped() {
+        present()
+    }
+
+    func showSpotifyMode() {
+        currentMode = .spotify
+        let spotifyRunningNow = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
+        let desired: [NSTouchBarItem.Identifier] = spotifyRunningNow
+            ? [spotifyBackId, spotifyTrackId, spotifyEqId, spotifyControlsId, spotifyScrubberId, spotifyVolumeId, spotifyEqAppId]
+            : [spotifyBackId, spotifyLaunchId, spotifyVolumeId, spotifyEqAppId]
+        touchBar?.defaultItemIdentifiers = desired
+        spotifyVolumeView.refresh()
+        spotifyService.startObserving()
+    }
+
+    func showVolumePrecisionMode() {
+        currentMode = .volumePrecision
+        let (vol, muted) = spotifyVolumeView.currentVolumeState
+        volumeExpandedView.syncState(volume: vol, isMuted: muted)
+        volumeExpandedView.refresh()
+        touchBar?.defaultItemIdentifiers = [volumeBackId, volumeExpandedId]
+    }
+
+    private func openEqMac() {
+        let eqURL = URL(fileURLWithPath: "/Applications/eqMac.app")
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: eqURL, configuration: config, completionHandler: nil)
+    }
+
+    func showDockMode() {
+        currentMode = .dock
+        spotifyEqView.stopAnimation()
+        spotifyService.stopObserving()
+        touchBar?.defaultItemIdentifiers = [dockId, monitorsId]
+        reloadDockItems()
+    }
+
+    func present() {
+        guard isEnabled else { return }
+        registerTrayIfNeeded()
+
+        if touchBar == nil {
+            let bar = NSTouchBar()
+            bar.delegate = self
+            bar.defaultItemIdentifiers = [dockId, monitorsId]
+            touchBar = bar
+        }
+
+        if let bar = touchBar {
+            DFRSystemModalShowsCloseBoxWhenFrontMost(false)
+            NSTouchBar.presentSystemModalTouchBar(bar, placement: 1, systemTrayItemIdentifier: trayId)
+        }
+    }
+
+    func minimizeToSystemControls() {
+        guard isEnabled, let bar = touchBar else { return }
+        registerTrayIfNeeded()
+        NSTouchBar.minimizeSystemModalTouchBar(bar)
+    }
+
+    func dismiss() {
+        spotifyService.stopObserving()
+        if let bar = touchBar {
+            NSTouchBar.dismissSystemModalTouchBar(bar)
+        }
+        DFRElementSetControlStripPresenceForIdentifier(trayId, false)
+    }
+
+    func teardown() {
+        dismiss()
+        if let item = trayItem {
+            NSTouchBarItem.removeSystemTrayItem(item)
+            trayItem = nil
+        }
+    }
+
+    func update(metrics: SystemMetrics) {
+        netPill.update(down: metrics.downBps, up: metrics.upBps)
+        cpuPill.update(pct: metrics.cpuPct)
+        ramPill.update(pct: metrics.ramPct)
+        batteryPill.update(metrics: metrics)
+    }
+
+    func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier identifier: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
+        if identifier == dockId {
+            let item = NSCustomTouchBarItem(identifier: dockId)
+            item.view = dockScrollView
+            return item
+        }
+        if identifier == monitorsId {
+            let item = NSCustomTouchBarItem(identifier: monitorsId)
+            batteryPill.isHidden = !showBattery
+            let stack = NSStackView(views: [netPill, cpuPill, ramPill, batteryPill])
+            stack.orientation = .horizontal
+            stack.spacing = 4
+            stack.edgeInsets = NSEdgeInsets(top: 1, left: 4, bottom: 1, right: 4)
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            item.view = stack
+            return item
+        }
+        if identifier == spotifyBackId {
+            let item = NSCustomTouchBarItem(identifier: spotifyBackId)
+            item.view = spotifyBackView
+            return item
+        }
+        if identifier == spotifyTrackId {
+            let item = NSCustomTouchBarItem(identifier: spotifyTrackId)
+            item.view = spotifyTrackView
+            return item
+        }
+        if identifier == spotifyEqId {
+            let item = NSCustomTouchBarItem(identifier: spotifyEqId)
+            item.view = spotifyEqView
+            return item
+        }
+        if identifier == spotifyControlsId {
+            let item = NSCustomTouchBarItem(identifier: spotifyControlsId)
+            let stack = NSStackView(views: [spotifyPrevBtn, spotifyPlayBtn, spotifyNextBtn])
+            stack.orientation = .horizontal
+            stack.spacing = 4
+            stack.edgeInsets = NSEdgeInsets(top: 1, left: 2, bottom: 1, right: 2)
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            item.view = stack
+            return item
+        }
+        if identifier == spotifyScrubberId {
+            let item = NSCustomTouchBarItem(identifier: spotifyScrubberId)
+            item.view = spotifyScrubberView
+            return item
+        }
+        if identifier == spotifyVolumeId {
+            let item = NSCustomTouchBarItem(identifier: spotifyVolumeId)
+            item.view = spotifyVolumeView
+            return item
+        }
+        if identifier == spotifyEqAppId {
+            let item = NSCustomTouchBarItem(identifier: spotifyEqAppId)
+            item.view = spotifyEqAppBtn
+            return item
+        }
+        if identifier == volumeBackId {
+            let item = NSCustomTouchBarItem(identifier: volumeBackId)
+            item.view = volumeBackView
+            return item
+        }
+        if identifier == volumeExpandedId {
+            let item = NSCustomTouchBarItem(identifier: volumeExpandedId)
+            item.view = volumeExpandedView
+            return item
+        }
+        if identifier == spotifyLaunchId {
+            let item = NSCustomTouchBarItem(identifier: spotifyLaunchId)
+            item.view = spotifyLaunchView
+            return item
+        }
+        return nil
+    }
+
+    private func loadPinnedAppsIfChanged() {
+        let plistPath = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Preferences/com.apple.dock.plist")
+        let attrs = try? FileManager.default.attributesOfItem(atPath: plistPath)
+        let modDate = attrs?[.modificationDate] as? Date
+
+        if let modDate, modDate == dockPlistModDate, !cachedPinned.isEmpty {
+            return
+        }
+        dockPlistModDate = modDate
+
+        guard let data = FileManager.default.contents(atPath: plistPath),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              let persistentApps = plist["persistent-apps"] as? [[String: Any]]
+        else {
+            return
+        }
+
+        var items: [(name: String, url: URL, bundleId: String?, icon: NSImage)] = []
+        for entry in persistentApps {
+            guard let tileData = entry["tile-data"] as? [String: Any],
+                  let fileData = tileData["file-data"] as? [String: Any],
+                  let urlStr = fileData["_CFURLString"] as? String,
+                  let url = URL(string: urlStr)
+            else { continue }
+
+            let appPath = url.path
+            guard FileManager.default.fileExists(atPath: appPath) else { continue }
+            let name = (tileData["file-label"] as? String) ?? url.deletingPathExtension().lastPathComponent
+            let bundleId = Bundle(url: url)?.bundleIdentifier
+            let icon = NSWorkspace.shared.icon(forFile: appPath)
+            icon.size = NSSize(width: 22, height: 22)
+            items.append((name: name, url: url, bundleId: bundleId, icon: icon))
+        }
+        cachedPinned = items
+    }
+
+    func reloadDockItems() {
+        loadPinnedAppsIfChanged()
+
+        let runningApps = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular
+        }
+        let frontmost = NSWorkspace.shared.frontmostApplication
+
+        var matchedRunningPIDs = Set<pid_t>()
+        var entries: [DockAppEntry] = []
+
+        for pinned in cachedPinned {
+            let pinnedPath = pinned.url.standardizedFileURL.path
+            let matched = runningApps.first { runApp in
+                if let bundleId = pinned.bundleId, runApp.bundleIdentifier == bundleId {
+                    return true
+                }
+                if let runPath = runApp.bundleURL?.standardizedFileURL.path, runPath == pinnedPath {
+                    return true
+                }
+                return false
+            }
+            if let matched {
+                matchedRunningPIDs.insert(matched.processIdentifier)
+            }
+            let isActive = matched != nil && matched?.processIdentifier == frontmost?.processIdentifier
+            entries.append(DockAppEntry(
+                name: pinned.name,
+                bundleURL: pinned.url,
+                bundleId: pinned.bundleId,
+                icon: pinned.icon,
+                runningApp: matched,
+                isPinned: true,
+                isActive: isActive
+            ))
+        }
+
+        var unpinnedEntries: [DockAppEntry] = []
+        for runApp in runningApps where !matchedRunningPIDs.contains(runApp.processIdentifier) {
+            let icon = runApp.icon ?? NSImage(size: NSSize(width: 22, height: 22))
+            icon.size = NSSize(width: 22, height: 22)
+            let isActive = runApp.processIdentifier == frontmost?.processIdentifier
+            unpinnedEntries.append(DockAppEntry(
+                name: runApp.localizedName ?? "App",
+                bundleURL: runApp.bundleURL,
+                bundleId: runApp.bundleIdentifier,
+                icon: icon,
+                runningApp: runApp,
+                isPinned: false,
+                isActive: isActive
+            ))
+        }
+
+        for view in dockStack.arrangedSubviews {
+            dockStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        for entry in entries {
+            dockStack.addArrangedSubview(TouchBarDockItemView(
+                entry: entry,
+                onTap: activateOrLaunch,
+                onLongPress: { [weak self] in self?.showSpotifyMode() }
+            ))
+        }
+
+        if !unpinnedEntries.isEmpty {
+            if !entries.isEmpty {
+                dockStack.addArrangedSubview(TouchBarSeparatorView())
+            }
+            for entry in unpinnedEntries {
+                dockStack.addArrangedSubview(TouchBarDockItemView(
+                    entry: entry,
+                    onTap: activateOrLaunch,
+                    onLongPress: { [weak self] in self?.showSpotifyMode() }
+                ))
+            }
+        }
+    }
+
+    private func activateOrLaunch(_ entry: DockAppEntry) {
+        if let running = entry.runningApp, running.isHidden {
+            running.unhide()
+        }
+        if let url = entry.bundleURL {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: config, completionHandler: nil)
+            return
+        }
+        if let running = entry.runningApp {
+            running.activate(options: [.activateAllWindows])
+        }
+    }
+}
+
+// MARK: - App Coordinator
+
+@MainActor
+final class NovaBarDelegate: NSObject, NSApplicationDelegate {
+    private var showMenuBar: Bool
+    private var enableTouchBar: Bool
+    private var batteryMode: String
+    private var menuBarController: MenuBarController?
+    private var touchBarController: NovaTouchBarController?
+    private let sampler = SystemMetricsSampler()
+    private var timer: Timer?
+
+    init(showMenuBar: Bool, enableTouchBar: Bool, batteryMode: String) {
+        self.showMenuBar = showMenuBar
+        self.enableTouchBar = enableTouchBar
+        self.batteryMode = batteryMode
+    }
+
+    private var showBatteryInMenuBar: Bool {
+        return batteryMode == "menubar" || batteryMode == "both"
+    }
+
+    private var showBatteryInTouchBar: Bool {
+        return batteryMode == "touchbar" || batteryMode == "both"
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        menuBarController = MenuBarController { tab, rect in
+            let primaryHeight = NSScreen.screens.first?.frame.height ?? 900
+            let electronX = rect.midX
+            let electronY = primaryHeight - rect.minY
+            IPCEmitter.shared.send([
+                "type": "toggle-popover",
+                "tab": tab,
+                "source": "menubar",
+                "x": electronX,
+                "y": electronY,
+            ])
+        }
+        menuBarController?.applyVisibility(showMonitors: showMenuBar, showBattery: showBatteryInMenuBar)
+
+        touchBarController = NovaTouchBarController { tab in
+            IPCEmitter.shared.send([
+                "type": "toggle-popover",
+                "tab": tab,
+                "source": "touchbar",
+            ])
+        }
+        touchBarController?.setBatteryVisible(showBatteryInTouchBar)
+        touchBarController?.setEnabled(enableTouchBar)
+
+        startStdinReader()
+        startMetricsTimer()
+
+        IPCEmitter.shared.send([
+            "type": "ready",
+            "hasTouchBar": true,
+            "pid": ProcessInfo.processInfo.processIdentifier,
+        ])
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        timer?.invalidate()
+        touchBarController?.teardown()
+        menuBarController?.teardown()
+    }
+
+    private func startMetricsTimer() {
+        let initial = sampler.sample()
+        menuBarController?.update(metrics: initial)
+        touchBarController?.update(metrics: initial)
+        IPCEmitter.shared.send(initial.toDictionary())
+
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                let m = self.sampler.sample()
+                self.menuBarController?.update(metrics: m)
+                self.touchBarController?.update(metrics: m)
+                IPCEmitter.shared.send(m.toDictionary())
+            }
+        }
+    }
+
+    private func startStdinReader() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            while let line = readLine(strippingNewline: true) {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty { continue }
+                guard let data = trimmed.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let cmd = obj["cmd"] as? String
+                else { continue }
+
+                Task { @MainActor in
+                    self?.handleCommand(cmd, payload: obj)
+                }
+            }
+            Task { @MainActor in
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    private func handleCommand(_ cmd: String, payload: [String: Any]) {
+        switch cmd {
+        case "config":
+            if let show = payload["showMenuBar"] as? Bool {
+                showMenuBar = show
+            }
+            if let mode = payload["batteryMode"] as? String,
+               ["off", "menubar", "touchbar", "both"].contains(mode)
+            {
+                batteryMode = mode
+            }
+            menuBarController?.applyVisibility(showMonitors: showMenuBar, showBattery: showBatteryInMenuBar)
+            touchBarController?.setBatteryVisible(showBatteryInTouchBar)
+
+            if let touch = payload["enableTouchBar"] as? Bool {
+                enableTouchBar = touch
+                touchBarController?.setEnabled(touch)
+            }
+        case "touchbar-present":
+            if enableTouchBar {
+                touchBarController?.present()
+            }
+        case "quit":
+            NSApp.terminate(nil)
+        default:
+            break
+        }
+    }
+}
+
+// MARK: - Entrypoint
+
+func parseBoolArg(_ prefix: String, defaultValue: Bool) -> Bool {
+    for arg in CommandLine.arguments {
+        if arg.hasPrefix(prefix) {
+            let val = String(arg.dropFirst(prefix.count)).lowercased()
+            return val == "true" || val == "1" || val == "yes"
+        }
+    }
+    return defaultValue
+}
+
+func parseStringArg(_ prefix: String, defaultValue: String) -> String {
+    for arg in CommandLine.arguments {
+        if arg.hasPrefix(prefix) {
+            return String(arg.dropFirst(prefix.count)).lowercased()
+        }
+    }
+    return defaultValue
+}
+
+let showMenuBarArg = parseBoolArg("--menu-bar=", defaultValue: true)
+let enableTouchBarArg = parseBoolArg("--touch-bar=", defaultValue: true)
+let batteryModeRaw = parseStringArg("--battery-mode=", defaultValue: "both")
+let batteryModeArg = ["off", "menubar", "touchbar", "both"].contains(batteryModeRaw) ? batteryModeRaw : "both"
+
+let app = MainActor.assumeIsolated {
+    let instance = NSApplication.shared
+    instance.setActivationPolicy(.accessory)
+    let delegate = NovaBarDelegate(
+        showMenuBar: showMenuBarArg,
+        enableTouchBar: enableTouchBarArg,
+        batteryMode: batteryModeArg
+    )
+    instance.delegate = delegate
+    return instance
+}
+app.run()

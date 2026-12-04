@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+@theme {
+  --color-obsidian: hsl(240, 10%, 4%);
+  --color-glass: hsla(240, 10%, 10%, 0.4);
+  --color-electric-indigo: hsl(250, 80%, 60%);
+  --color-indigo-glow: hsla(250, 80%, 60%, 0.15);
+  
+  --font-sans: 'Outfit', 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-obsidian text-white antialiased selection:bg-electric-indigo selection:text-white;
+    overflow: hidden;
+  }
+
+  html.popover-mode,
+  html.popover-mode body {
+    background: transparent !important;
+  }
+}
+
+@layer components {
+  .glass-card {
+    @apply bg-glass backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl transition-all duration-300;
+  }
+  
+  .glass-card:hover {
+    @apply border-white/20 bg-white/5;
+  }
+  
+  .premium-button {
+    @apply relative px-6 py-2.5 rounded-xl font-medium transition-all duration-300
+           bg-electric-indigo/10 text-electric-indigo border border-electric-indigo/20
+           hover:bg-electric-indigo hover:text-white hover:shadow-[0_0_20px_rgba(99,102,241,0.4)];
+  }
+  
+  .pulse-glow {
+    animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.5;
+    transform: scale(1.02);
+  }
+}

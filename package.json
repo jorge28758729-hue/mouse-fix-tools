@@ -1,0 +1,82 @@
+{
+  "name": "mouse-fix",
+  "productName": "MOUSE FIX",
+  "private": true,
+  "version": "0.0.0",
+  "main": "main.js",
+  "type": "commonjs",
+  "scripts": {
+    "vite:dev": "./node_modules/.bin/vite",
+    "electron:dev": "npm exec wait-on http://127.0.0.1:5173 && ./node_modules/.bin/electron .",
+    "dev": "concurrently \"npm run vite:dev\" \"npm run electron:dev\"",
+    "test": "node --test tests/*.test.js",
+    "build:native": "swiftc -O -import-objc-header native/nova-bar-bridge.h -F \"$(xcrun --show-sdk-path)/System/Library/PrivateFrameworks\" -framework AppKit -framework Foundation -framework CoreGraphics -framework IOKit -framework DFRFoundation native/nova-bar.swift -o native/nova-bar",
+    "build": "./node_modules/.bin/vite build",
+    "dist": "npm run build:native && npm run build && electron-builder --mac",
+    "lint": "./node_modules/.bin/eslint .",
+    "preview": "./node_modules/.bin/vite preview"
+  },
+  "build": {
+    "appId": "com.nova.mousefix",
+    "productName": "MOUSE FIX",
+    "directories": {
+      "output": "/Users/jorge/Downloads/MOUSE_FIX_BUILDS"
+    },
+    "files": [
+      "dist/**/*",
+      "lib/**/*",
+      "main.js",
+      "preload.js",
+      "icon.icns",
+      "public/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "native/nova-handler",
+        "to": "nova-handler"
+      },
+      {
+        "from": "native/nova-bar",
+        "to": "nova-bar"
+      }
+    ],
+    "mac": {
+      "icon": "icon.icns",
+      "category": "public.app-category.utilities",
+      "identity": null,
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    }
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.2.2",
+    "clsx": "^2.1.1",
+    "framer-motion": "^12.38.0",
+    "lucide-react": "^1.7.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "tailwind-merge": "^3.5.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.4",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.1",
+    "autoprefixer": "^10.4.27",
+    "concurrently": "^9.2.1",
+    "electron": "^41.1.1",
+    "electron-builder": "^26.8.1",
+    "eslint": "^9.39.4",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "eslint-plugin-react-refresh": "^0.5.2",
+    "globals": "^17.4.0",
+    "postcss": "^8.5.8",
+    "tailwindcss": "^4.2.2",
+    "vite": "^8.0.4",
+    "wait-on": "^9.0.4"
+  }
+}
