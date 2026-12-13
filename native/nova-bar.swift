@@ -1886,7 +1886,8 @@ final class TouchBarEqMacButtonView: TouchBarTappableView {
 
 struct TendederoItem: Identifiable {
     let id: String
-    let url: URL
+    let url: URL?
+    let text: String?
     let modifiedAt: Date
     let thumbnail: NSImage
 }
@@ -1894,10 +1895,13 @@ struct TendederoItem: Identifiable {
 @MainActor
 final class TendederoManager {
     private(set) var items: [TendederoItem] = []
+    private var clipboardItems: [TendederoItem] = []
     private var thumbCache: [String: (Date, NSImage)] = [:]
     private var watchers: [DispatchSourceFileSystemObject] = []
     private var fileDescriptors: [Int32] = []
     private var reloadWorkItem: DispatchWorkItem?
+    private var pasteboardTimer: Timer?
+    private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     private var knownIds = Set<String>()
     private var hasCompletedInitialScan = false
 
@@ -1924,9 +1928,17 @@ final class TendederoManager {
             watchers.append(source)
         }
         reloadNow()
+        lastPasteboardChangeCount = NSPasteboard.general.changeCount
+        pasteboardTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkPasteboard()
+            }
+        }
     }
 
     func stop() {
+        pasteboardTimer?.invalidate()
+        pasteboardTimer = nil
         reloadWorkItem?.cancel()
         reloadWorkItem = nil
         for w in watchers { w.cancel() }
@@ -2013,10 +2025,11 @@ final class TendederoManager {
                     continue
                 }
 
-                found.append(TendederoItem(id: id, url: url, modifiedAt: modDate, thumbnail: thumb))
+                found.append(TendederoItem(id: id, url: url, text: nil, modifiedAt: modDate, thumbnail: thumb))
             }
         }
 
+        found.append(contentsOf: clipboardItems)
         found.sort { $0.modifiedAt > $1.modifiedAt }
         if found.count > 24 {
             found = Array(found.prefix(24))
@@ -2033,28 +2046,95 @@ final class TendederoManager {
     func copyToClipboard(_ item: TendederoItem) {
         let pb = NSPasteboard.general
         pb.clearContents()
-        var objs: [NSPasteboardWriting] = []
-        if let fullImg = NSImage(contentsOf: item.url) {
-            objs.append(fullImg)
+        if let text = item.text {
+            pb.setString(text, forType: .string)
         } else {
-            objs.append(item.thumbnail)
+            var objs: [NSPasteboardWriting] = []
+            if let url = item.url, let fullImg = NSImage(contentsOf: url) {
+                objs.append(fullImg)
+            } else {
+                objs.append(item.thumbnail)
+            }
+            if let url = item.url {
+                objs.append(url as NSURL)
+            }
+            pb.writeObjects(objs)
         }
-        objs.append(item.url as NSURL)
-        pb.writeObjects(objs)
+        lastPasteboardChangeCount = pb.changeCount
     }
 
     func deleteItem(_ item: TendederoItem) {
-        try? FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
-        thumbCache.removeValue(forKey: item.id)
+        if let url = item.url {
+            try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            thumbCache.removeValue(forKey: item.id)
+        } else {
+            clipboardItems.removeAll { $0.id == item.id }
+        }
         reloadNow()
     }
 
     func clearAll() {
         for item in items {
-            try? FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
-            thumbCache.removeValue(forKey: item.id)
+            if let url = item.url {
+                try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                thumbCache.removeValue(forKey: item.id)
+            }
         }
+        clipboardItems.removeAll()
         reloadNow()
+    }
+
+    private func checkPasteboard() {
+        let pb = NSPasteboard.general
+        guard pb.changeCount != lastPasteboardChangeCount else { return }
+        lastPasteboardChangeCount = pb.changeCount
+
+        if let str = pb.string(forType: .string) {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if clipboardItems.first?.text == str { return }
+            let thumb = Self.makeTextThumbnail(from: trimmed, size: NSSize(width: 160, height: 120))
+            let item = TendederoItem(
+                id: "clip-text-\(UUID().uuidString)",
+                url: nil,
+                text: str,
+                modifiedAt: Date(),
+                thumbnail: thumb
+            )
+            clipboardItems.insert(item, at: 0)
+            if clipboardItems.count > 12 {
+                clipboardItems = Array(clipboardItems.prefix(12))
+            }
+            reloadNow()
+        }
+    }
+
+    private static func makeTextThumbnail(from text: String, size: NSSize) -> NSImage {
+        let img = NSImage(size: size)
+        img.lockFocus()
+        nsColor(hex: 0x0F172A).setFill()
+        NSBezierPath(rect: NSRect(origin: .zero, size: size)).fill()
+
+        let badgeRect = NSRect(x: 8, y: size.height - 22, width: 38, height: 14)
+        nsColor(hex: 0x22D3EE, alpha: 0.18).setFill()
+        NSBezierPath(roundedRect: badgeRect, xRadius: 4, yRadius: 4).fill()
+        let badgeAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 8.5, weight: .bold),
+            .foregroundColor: nsColor(hex: 0x22D3EE),
+        ]
+        ("TXT" as NSString).draw(at: NSPoint(x: 17, y: size.height - 20), withAttributes: badgeAttrs)
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let textAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.9),
+            .paragraphStyle: paragraph,
+        ]
+        let textRect = NSRect(x: 8, y: 8, width: size.width - 16, height: size.height - 34)
+        (text as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: textAttrs)
+        img.unlockFocus()
+        return img
     }
 
     private static func makeThumbnail(from image: NSImage, maxSize: NSSize) -> NSImage {
@@ -2264,6 +2344,7 @@ final class TendederoMenuStatusView: NSView {
     private var isHovered = false
     private var trackingArea: NSTrackingArea?
     var onClick: (() -> Void)?
+    var onHover: (() -> Void)?
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 42, height: 22))
@@ -2286,7 +2367,7 @@ final class TendederoMenuStatusView: NSView {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true; onHover?() }
     override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
     override func mouseDown(with event: NSEvent) { onClick?() }
 
@@ -2383,7 +2464,8 @@ final class ClotheslineCardView: NSView, NSDraggingSource {
         let loc = convert(event.locationInWindow, from: nil)
         if hypot(loc.x - start.x, loc.y - start.y) > 5 {
             didDrag = true
-            let dragItem = NSDraggingItem(pasteboardWriter: item.url as NSURL)
+            let writer: NSPasteboardWriting = (item.url as NSURL?) ?? ((item.text ?? "") as NSString)
+            let dragItem = NSDraggingItem(pasteboardWriter: writer)
             dragItem.setDraggingFrame(NSRect(x: 8, y: 4, width: 76, height: 54), contents: item.thumbnail)
             beginDraggingSession(with: [dragItem], event: event, source: self)
         }
@@ -2494,6 +2576,83 @@ final class ClotheslineRopeCanvasView: NSView {
 }
 
 @MainActor
+final class ClotheslineOverflowCardView: NSView {
+    private let extraCount: Int
+    private let preview: NSImage
+    private let onHover: () -> Void
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false
+
+    init(extraCount: Int, preview: NSImage, onHover: @escaping () -> Void) {
+        self.extraCount = extraCount
+        self.preview = preview
+        self.onHover = onHover
+        super.init(frame: NSRect(x: 0, y: 0, width: 92, height: 74))
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 92),
+            heightAnchor.constraint(equalToConstant: 74),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+        onHover()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Subtle stacked card behind
+        let backRect = NSRect(x: 11, y: 1, width: 70, height: 50)
+        let backPath = NSBezierPath(roundedRect: backRect, xRadius: 7, yRadius: 7)
+        nsColor(hex: 0x1E293B, alpha: 0.9).setFill()
+        backPath.fill()
+        NSColor.white.withAlphaComponent(0.18).setStroke()
+        backPath.lineWidth = 1
+        backPath.stroke()
+
+        // Front card
+        let cardRect = NSRect(x: 8, y: 4, width: 76, height: 54)
+        NSGraphicsContext.saveGraphicsState()
+        let clip = NSBezierPath(roundedRect: cardRect, xRadius: 7, yRadius: 7)
+        clip.addClip()
+        preview.draw(in: cardRect, from: .zero, operation: .sourceOver, fraction: 0.45)
+        nsColor(hex: 0x0B1120, alpha: 0.55).setFill()
+        NSBezierPath(rect: cardRect).fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        let border = isHovered ? nsColor(hex: 0x22D3EE) : NSColor.white.withAlphaComponent(0.28)
+        border.setStroke()
+        clip.lineWidth = isHovered ? 1.5 : 1.0
+        clip.stroke()
+
+        let label = "+\(extraCount)" as NSString
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 15, weight: .bold),
+            .foregroundColor: nsColor(hex: 0x22D3EE),
+        ]
+        let sz = label.size(withAttributes: attrs)
+        label.draw(at: NSPoint(x: cardRect.midX - sz.width / 2, y: cardRect.midY - sz.height / 2), withAttributes: attrs)
+    }
+}
+
+@MainActor
 final class TendederoClotheslineController {
     private let statusItem: NSStatusItem
     private let statusView = TendederoMenuStatusView()
@@ -2502,6 +2661,8 @@ final class TendederoClotheslineController {
     private let canvas = ClotheslineRopeCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 92))
     private var isEnabled = true
     private var isPanelVisible = false
+    private var isExpanded = false
+    private var autoHideTimer: Timer?
 
     init(manager: TendederoManager) {
         self.manager = manager
@@ -2510,6 +2671,9 @@ final class TendederoClotheslineController {
         statusItem.button?.frame = statusView.bounds
         statusView.onClick = { [weak self] in
             self?.togglePanel()
+        }
+        statusView.onHover = { [weak self] in
+            self?.showPanel()
         }
     }
 
@@ -2529,7 +2693,7 @@ final class TendederoClotheslineController {
         } else if items.isEmpty && isPanelVisible {
             hidePanel()
         } else if isPanelVisible {
-            positionPanel(itemCount: items.count)
+            positionPanel(itemCount: visibleCount(for: items))
         }
     }
 
@@ -2559,21 +2723,54 @@ final class TendederoClotheslineController {
             p.contentView = canvas
             panel = p
         }
-        positionPanel(itemCount: manager.items.count)
+        positionPanel(itemCount: visibleCount(for: manager.items))
         panel?.orderFrontRegardless()
         isPanelVisible = true
         statusView.update(count: manager.items.count, isOpen: true)
+        scheduleAutoHide()
     }
 
     func hidePanel() {
+        autoHideTimer?.invalidate()
+        autoHideTimer = nil
+        isExpanded = false
         panel?.orderOut(nil)
         isPanelVisible = false
         statusView.update(count: manager.items.count, isOpen: false)
     }
 
+    private func expandOverflow() {
+        guard !isExpanded else { return }
+        isExpanded = true
+        rebuildCards(items: manager.items)
+        positionPanel(itemCount: visibleCount(for: manager.items))
+        scheduleAutoHide()
+    }
+
+    private func visibleCount(for items: [TendederoItem]) -> Int {
+        if isExpanded {
+            return min(12, items.count)
+        }
+        return min(5, items.count)
+    }
+
+    private func scheduleAutoHide() {
+        autoHideTimer?.invalidate()
+        autoHideTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let frame = self.panel?.frame, frame.contains(NSEvent.mouseLocation) {
+                    self.scheduleAutoHide()
+                    return
+                }
+                self.hidePanel()
+            }
+        }
+    }
+
     private func positionPanel(itemCount: Int) {
         guard let panel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let count = max(1, min(8, itemCount))
+        let count = max(1, min(12, itemCount))
         let width = CGFloat(count * 98 + 32)
         let height: CGFloat = 92
         let visible = screen.visibleFrame
@@ -2587,13 +2784,30 @@ final class TendederoClotheslineController {
             canvas.cardsStack.removeArrangedSubview(v)
             v.removeFromSuperview()
         }
-        for item in items.prefix(8) {
-            let card = ClotheslineCardView(
-                item: item,
-                onCopy: { [weak self] it in self?.manager.copyToClipboard(it) },
-                onDelete: { [weak self] it in self?.manager.deleteItem(it) }
+        if !isExpanded && items.count > 5 {
+            for item in items.prefix(4) {
+                let card = ClotheslineCardView(
+                    item: item,
+                    onCopy: { [weak self] it in self?.manager.copyToClipboard(it) },
+                    onDelete: { [weak self] it in self?.manager.deleteItem(it) }
+                )
+                canvas.cardsStack.addArrangedSubview(card)
+            }
+            let overflow = ClotheslineOverflowCardView(
+                extraCount: items.count - 4,
+                preview: items[4].thumbnail,
+                onHover: { [weak self] in self?.expandOverflow() }
             )
-            canvas.cardsStack.addArrangedSubview(card)
+            canvas.cardsStack.addArrangedSubview(overflow)
+        } else {
+            for item in items.prefix(12) {
+                let card = ClotheslineCardView(
+                    item: item,
+                    onCopy: { [weak self] it in self?.manager.copyToClipboard(it) },
+                    onDelete: { [weak self] it in self?.manager.deleteItem(it) }
+                )
+                canvas.cardsStack.addArrangedSubview(card)
+            }
         }
     }
 
