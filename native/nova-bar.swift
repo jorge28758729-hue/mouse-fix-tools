@@ -1908,9 +1908,13 @@ final class TendederoManager {
     var onChange: (([TendederoItem], Bool) -> Void)?
 
     private let allowedExtensions = Set(["png", "jpg", "jpeg", "webp", "heic"])
+    private lazy var tendederoScreenshotsDir: String = {
+        (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Tendedero/Screenshots")
+    }()
 
     func start() {
         stop()
+        try? FileManager.default.createDirectory(atPath: tendederoScreenshotsDir, withIntermediateDirectories: true)
         let dirs = watchedDirectories()
         for dir in dirs {
             let fd = open(dir.path, O_EVTONLY)
@@ -1978,7 +1982,7 @@ final class TendederoManager {
             addDir(URL(fileURLWithPath: expanded))
         }
 
-        let tendederoDir = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Tendedero/Screenshots")
+        let tendederoDir = tendederoScreenshotsDir
         addDir(URL(fileURLWithPath: tendederoDir))
 
         let desktopDir = (NSHomeDirectory() as NSString).appendingPathComponent("Desktop")
@@ -2084,10 +2088,26 @@ final class TendederoManager {
         reloadNow()
     }
 
+    func markPasteboardHandled() {
+        lastPasteboardChangeCount = NSPasteboard.general.changeCount
+    }
+
     private func checkPasteboard() {
         let pb = NSPasteboard.general
         guard pb.changeCount != lastPasteboardChangeCount else { return }
         lastPasteboardChangeCount = pb.changeCount
+
+        let hasFileURL = pb.types?.contains(.fileURL) == true
+        if !hasFileURL, let pngData = Self.extractImagePNGData(from: pb) {
+            try? FileManager.default.createDirectory(atPath: tendederoScreenshotsDir, withIntermediateDirectories: true)
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss-SSS"
+            let filePath = (tendederoScreenshotsDir as NSString).appendingPathComponent("Captura_clip_\(formatter.string(from: Date())).png")
+            if (try? pngData.write(to: URL(fileURLWithPath: filePath), options: .atomic)) != nil {
+                reloadNow()
+                return
+            }
+        }
 
         if let str = pb.string(forType: .string) {
             let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2137,16 +2157,29 @@ final class TendederoManager {
         return img
     }
 
+    private static func extractImagePNGData(from pb: NSPasteboard) -> Data? {
+        if let directPng = pb.data(forType: .png), !directPng.isEmpty {
+            return directPng
+        }
+        guard pb.canReadObject(forClasses: [NSImage.self], options: nil),
+              let image = NSImage(pasteboard: pb),
+              image.size.width > 0 && image.size.height > 0,
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff)
+        else { return nil }
+        return rep.representation(using: .png, properties: [:])
+    }
+
     private static func makeThumbnail(from image: NSImage, maxSize: NSSize) -> NSImage {
         let srcSize = image.size
         guard srcSize.width > 0 && srcSize.height > 0 else { return image }
         let scale = min(maxSize.width / srcSize.width, maxSize.height / srcSize.height, 1.0)
         let target = NSSize(width: max(1, srcSize.width * scale), height: max(1, srcSize.height * scale))
-        let thumb = NSImage(size: target)
-        thumb.lockFocus()
-        image.draw(in: NSRect(origin: .zero, size: target), from: .zero, operation: .copy, fraction: 1.0)
-        thumb.unlockFocus()
-        return thumb
+        return NSImage(size: target, flipped: false) { rect in
+            NSGraphicsContext.current?.imageInterpolation = .high
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+            return true
+        }
     }
 }
 
@@ -3147,6 +3180,7 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
                 let pb = NSPasteboard.general
                 pb.clearContents()
                 pb.writeObjects([image])
+                self?.tendederoManager.markPasteboardHandled()
                 self?.tendederoManager.reloadNow()
             }
         }
