@@ -1,8 +1,15 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog } = require('electron');
 const path = require('path');
 const { spawn, exec, execFile } = require('child_process');
 const fs = require('fs');
 const { getTopProcesses, killProcessSafe } = require('./lib/process-manager');
+const {
+  isValidVideoFile,
+  sanitizeWallpaperConfig,
+  getCatalogWithStatus,
+  downloadCatalogItem,
+  deleteCatalogItem,
+} = require('./lib/wallpaper-catalog');
 
 // Disable GPU acceleration to fix black screen issues on some Macs
 app.disableHardwareAcceleration();
@@ -16,6 +23,10 @@ let barStdoutBuffer = '';
 let barRestartAttempts = 0;
 let barStartedAt = 0;
 let barRestartTimer = null;
+let wallpaperHelper = null;
+let wallpaperStdoutBuffer = '';
+let wallpaperStatus = { status: 'stopped', reason: 'manual', message: '' };
+const wallpapersDir = path.join(app.getPath('userData'), 'wallpapers');
 let cachedConfig = null;
 let activePopoverTab = 'cpu';
 let lastPopoverBlurTime = 0;
@@ -71,12 +82,14 @@ function loadConfig(forceReload = false) {
     enableTouchBar: true,
     enableTendedero: true,
     batteryMode: 'both',
+    wallpaper: sanitizeWallpaperConfig({}),
   };
 
   try {
     if (fs.existsSync(configPath)) {
       const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
       cachedConfig = { ...defaults, ...parsed };
+      cachedConfig.wallpaper = sanitizeWallpaperConfig(parsed.wallpaper);
       if (!VALID_BATTERY_MODES.includes(cachedConfig.batteryMode)) {
         cachedConfig.batteryMode = 'both';
       }
@@ -824,6 +837,7 @@ app.whenReady().then(() => {
   createPopoverWindow();
   startNativeHelper();
   startBarHelper();
+  applyWallpaperFromConfig();
   createTray();
 });
 
@@ -854,6 +868,15 @@ app.on('before-quit', () => {
     setTimeout(() => {
       if (helperRef && !helperRef.killed) {
         helperRef.kill('SIGKILL');
+      }
+    }, 300);
+  }
+  if (wallpaperHelper && !wallpaperHelper.killed) {
+    const wpRef = wallpaperHelper;
+    sendWallpaperCommand({ cmd: 'quit' });
+    setTimeout(() => {
+      if (wpRef && !wpRef.killed) {
+        wpRef.kill('SIGKILL');
       }
     }, 300);
   }
@@ -990,6 +1013,214 @@ ipcMain.handle('open-mac-sai', () => {
   return { success: true };
 });
 
+
+function emitWallpaperStatus(nextStatus) {
+  wallpaperStatus = nextStatus;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('wallpaper-status', wallpaperStatus);
+  }
+}
+
+function sendWallpaperCommand(payload) {
+  if (!wallpaperHelper || wallpaperHelper.killed || !wallpaperHelper.stdin.writable) {
+    return false;
+  }
+  try {
+    wallpaperHelper.stdin.write(JSON.stringify(payload) + '\n');
+    return true;
+  } catch (e) {
+    console.error('Error writing to nova-wallpaper stdin:', e);
+    return false;
+  }
+}
+
+function startWallpaperHelper() {
+  if (wallpaperHelper && !wallpaperHelper.killed) return true;
+
+  const wpPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'nova-wallpaper')
+    : path.join(__dirname, 'native', 'nova-wallpaper');
+
+  if (!fs.existsSync(wpPath)) {
+    console.error('nova-wallpaper helper no encontrado en:', wpPath);
+    emitWallpaperStatus({ status: 'error', reason: 'file_error', message: 'Helper nova-wallpaper no encontrado' });
+    return false;
+  }
+
+  wallpaperStdoutBuffer = '';
+  wallpaperHelper = spawn(wpPath, []);
+
+  wallpaperHelper.stdout.on('data', (chunk) => {
+    wallpaperStdoutBuffer += chunk.toString();
+    const lines = wallpaperStdoutBuffer.split('\n');
+    wallpaperStdoutBuffer = lines.pop() || '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('{')) continue;
+      try {
+        const msg = JSON.parse(line);
+        if (msg.type === 'status') {
+          emitWallpaperStatus({
+            status: msg.status || 'stopped',
+            reason: msg.reason || 'ok',
+            message: msg.message || '',
+          });
+        }
+      } catch (e) {
+        console.error('Error parsing nova-wallpaper output:', e);
+      }
+    }
+  });
+
+  wallpaperHelper.stderr.on('data', (errData) => {
+    console.error('[nova-wallpaper stderr]', errData.toString());
+  });
+
+  wallpaperHelper.on('exit', () => {
+    wallpaperHelper = null;
+    if (!app.isQuiting) {
+      emitWallpaperStatus({ status: 'stopped', reason: 'manual', message: '' });
+    }
+  });
+
+  return true;
+}
+
+function stopWallpaperHelper() {
+  if (wallpaperHelper && !wallpaperHelper.killed) {
+    sendWallpaperCommand({ cmd: 'stop' });
+  }
+  emitWallpaperStatus({ status: 'stopped', reason: 'manual', message: '' });
+}
+
+function applyWallpaperFromConfig() {
+  const wp = sanitizeWallpaperConfig(loadConfig().wallpaper);
+  if (!wp.enabled || !wp.videoPath) {
+    stopWallpaperHelper();
+    return;
+  }
+  if (!fs.existsSync(wp.videoPath) || !isValidVideoFile(wp.videoPath)) {
+    emitWallpaperStatus({
+      status: 'error',
+      reason: 'file_error',
+      message: 'El archivo de video no existe o no es compatible.',
+    });
+    return;
+  }
+  if (!startWallpaperHelper()) return;
+  sendWallpaperCommand({
+    cmd: 'set_video',
+    path: wp.videoPath,
+    gravity: wp.gravity,
+    smartPause: wp.smartPause,
+  });
+}
+
+ipcMain.handle('get-wallpaper-state', () => {
+  const wp = sanitizeWallpaperConfig(loadConfig().wallpaper);
+  return { config: wp, status: wallpaperStatus };
+});
+
+ipcMain.handle('select-local-wallpaper', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Elegir video de fondo de pantalla',
+    properties: ['openFile'],
+    filters: [{ name: 'Videos compatibles', extensions: ['mp4', 'mov', 'm4v'] }],
+  });
+  if (result.canceled || !result.filePaths.length) {
+    return { canceled: true, config: sanitizeWallpaperConfig(loadConfig().wallpaper) };
+  }
+  const chosenPath = result.filePaths[0];
+  if (!isValidVideoFile(chosenPath)) {
+    return { canceled: false, error: 'Formato no compatible. Usá .mp4, .mov o .m4v.' };
+  }
+  const next = sanitizeWallpaperConfig({
+    ...loadConfig().wallpaper,
+    enabled: true,
+    videoPath: chosenPath,
+    activeCatalogId: '',
+  });
+  saveConfig({ wallpaper: next });
+  applyWallpaperFromConfig();
+  return { canceled: false, config: next, status: wallpaperStatus };
+});
+
+ipcMain.handle('set-wallpaper-config', (event, partial = {}) => {
+  const current = sanitizeWallpaperConfig(loadConfig().wallpaper);
+  const next = sanitizeWallpaperConfig({ ...current, ...(partial || {}) });
+  saveConfig({ wallpaper: next });
+
+  const onlyOptionsChanged =
+    next.enabled &&
+    current.enabled &&
+    next.videoPath === current.videoPath &&
+    wallpaperHelper &&
+    !wallpaperHelper.killed;
+
+  if (onlyOptionsChanged) {
+    sendWallpaperCommand({
+      cmd: 'set_options',
+      gravity: next.gravity,
+      smartPause: next.smartPause,
+    });
+  } else {
+    applyWallpaperFromConfig();
+  }
+  return { config: next, status: wallpaperStatus };
+});
+
+ipcMain.handle('get-wallpaper-catalog', () => {
+  return getCatalogWithStatus(wallpapersDir);
+});
+
+ipcMain.handle('download-catalog-wallpaper', async (event, { id, applyAfter = true } = {}) => {
+  const res = await downloadCatalogItem(id, wallpapersDir, {
+    onProgress: (progress) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('wallpaper-download-progress', { id, progress });
+      }
+    },
+  });
+
+  if (res.ok && applyAfter) {
+    const next = sanitizeWallpaperConfig({
+      ...loadConfig().wallpaper,
+      enabled: true,
+      videoPath: res.filePath,
+      activeCatalogId: id,
+    });
+    saveConfig({ wallpaper: next });
+    applyWallpaperFromConfig();
+  }
+
+  return {
+    ...res,
+    catalog: getCatalogWithStatus(wallpapersDir),
+    config: sanitizeWallpaperConfig(loadConfig().wallpaper),
+    status: wallpaperStatus,
+  };
+});
+
+ipcMain.handle('delete-catalog-wallpaper', (event, id) => {
+  const current = sanitizeWallpaperConfig(loadConfig().wallpaper);
+  if (current.activeCatalogId === id) {
+    const next = sanitizeWallpaperConfig({
+      ...current,
+      enabled: false,
+      videoPath: '',
+      activeCatalogId: '',
+    });
+    saveConfig({ wallpaper: next });
+    stopWallpaperHelper();
+  }
+  const res = deleteCatalogItem(id, wallpapersDir);
+  return {
+    ...res,
+    catalog: getCatalogWithStatus(wallpapersDir),
+    config: sanitizeWallpaperConfig(loadConfig().wallpaper),
+    status: wallpaperStatus,
+  };
+});
 
 ipcMain.handle('list-apps', async () => {
   return new Promise((resolve) => {

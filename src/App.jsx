@@ -3,8 +3,9 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { 
   MousePointer2, Settings2, Plus, Trash2, Settings, Monitor, Zap, Cpu, Check, X,
   Keyboard, AppWindow, Globe, ArrowLeft, ArrowRight, XCircle, Search, MousePointerClick,
-  Camera, Activity, AlertTriangle, Layers, BatteryCharging
+  Camera, Activity, AlertTriangle, Layers, BatteryCharging, Film
 } from 'lucide-react';
+import WallpaperTab from './components/WallpaperTab';
 
 function extractButtonBindings(config) {
   if (!config || typeof config !== 'object') return {};
@@ -70,6 +71,7 @@ const MODIFIER_OPTIONS = [
 
 const App = () => {
   const [buttons, setButtons] = useState({});
+  const [activeSection, setActiveSection] = useState('mouse');
   const [isDetecting, setIsDetecting] = useState(false);
   const [detectedButton, setDetectedButton] = useState(null);
   const [status, setStatus] = useState('Verificando...');
@@ -387,6 +389,38 @@ const App = () => {
         </div>
       </header>
 
+      <div className="flex items-center gap-2 mb-5 relative z-10 shrink-0">
+        <div className="inline-flex p-1 bg-white/5 border border-white/10 rounded-2xl gap-1 backdrop-blur-md">
+          <button
+            onClick={() => setActiveSection('mouse')}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
+              activeSection === 'mouse'
+                ? 'bg-blue-600/25 text-blue-300 border border-blue-400/30'
+                : 'text-white/50 hover:text-white/80'
+            }`}
+          >
+            <MousePointer2 size={14} />
+            Mouse & Barra
+          </button>
+          <button
+            onClick={() => setActiveSection('wallpaper')}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
+              activeSection === 'wallpaper'
+                ? 'bg-indigo-600/25 text-indigo-300 border border-indigo-400/30'
+                : 'text-white/50 hover:text-white/80'
+            }`}
+          >
+            <Film size={14} />
+            Fondo de Video
+          </button>
+        </div>
+      </div>
+
+      {activeSection === 'wallpaper' ? (
+        <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
+          <WallpaperTab />
+        </main>
+      ) : (
       <main className="flex-1 overflow-hidden flex flex-col space-y-6 relative z-10 shrink-0">
         <section className="shrink-0">
           <motion.div 
@@ -594,6 +628,7 @@ const App = () => {
           </div>
         </section>
       </main>
+      )}
 
       <AnimatePresence>
         {showConfig && (

@@ -38,4 +38,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('bar-settings-updated', subscription);
     return () => ipcRenderer.removeListener('bar-settings-updated', subscription);
   },
+  getWallpaperState: () => ipcRenderer.invoke('get-wallpaper-state'),
+  selectLocalWallpaper: () => ipcRenderer.invoke('select-local-wallpaper'),
+  setWallpaperConfig: (partial) => ipcRenderer.invoke('set-wallpaper-config', partial),
+  getWallpaperCatalog: () => ipcRenderer.invoke('get-wallpaper-catalog'),
+  downloadCatalogWallpaper: (opts) => ipcRenderer.invoke('download-catalog-wallpaper', opts),
+  deleteCatalogWallpaper: (id) => ipcRenderer.invoke('delete-catalog-wallpaper', id),
+  onWallpaperStatus: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('wallpaper-status', subscription);
+    return () => ipcRenderer.removeListener('wallpaper-status', subscription);
+  },
+  onWallpaperDownloadProgress: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('wallpaper-download-progress', subscription);
+    return () => ipcRenderer.removeListener('wallpaper-download-progress', subscription);
+  },
 });
