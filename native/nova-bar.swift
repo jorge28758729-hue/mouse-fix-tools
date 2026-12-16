@@ -1994,10 +1994,14 @@ final class TendederoManager {
     func reloadNow() {
         let fm = FileManager.default
         let desktopPath = ((NSHomeDirectory() as NSString).appendingPathComponent("Desktop") as NSString).standardizingPath
+        let tendederoInternalPath = (tendederoScreenshotsDir as NSString).standardizingPath
+        let cutoff = Date().addingTimeInterval(-86400) // 1 día (24 horas)
         var found: [TendederoItem] = []
 
         for dir in watchedDirectories() {
-            let isDesktop = dir.standardizedFileURL.path == desktopPath
+            let dirStdPath = dir.standardizedFileURL.path
+            let isDesktop = dirStdPath == desktopPath
+            let isInternalTendedero = dirStdPath == tendederoInternalPath
             guard let urls = try? fm.contentsOfDirectory(
                 at: dir,
                 includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
@@ -2018,6 +2022,13 @@ final class TendederoManager {
                 else { continue }
 
                 let modDate = rv.contentModificationDate ?? Date.distantPast
+                if modDate < cutoff {
+                    if isInternalTendedero {
+                        try? fm.removeItem(at: url)
+                        thumbCache.removeValue(forKey: url.path)
+                    }
+                    continue
+                }
                 let id = url.path
                 let thumb: NSImage
                 if let cached = thumbCache[id], cached.0 == modDate {
@@ -2033,11 +2044,9 @@ final class TendederoManager {
             }
         }
 
+        clipboardItems = clipboardItems.filter { $0.modifiedAt >= cutoff }
         found.append(contentsOf: clipboardItems)
         found.sort { $0.modifiedAt > $1.modifiedAt }
-        if found.count > 24 {
-            found = Array(found.prefix(24))
-        }
 
         let nextIds = Set(found.map { $0.id })
         let hasNew = hasCompletedInitialScan && !nextIds.subtracting(knownIds).isEmpty
