@@ -2443,8 +2443,10 @@ final class TendederoMenuStatusView: NSView {
 @MainActor
 final class ClotheslineCardView: NSView, NSDraggingSource {
     private let item: TendederoItem
+    private let cardSize: NSSize
     private let onCopy: (TendederoItem) -> Void
     private let onDelete: (TendederoItem) -> Void
+    private let onHoverChanged: ((TendederoItem, NSView, Bool) -> Void)?
     private var isHovered = false
     private var showCopied = false
     private var trackingArea: NSTrackingArea?
@@ -2453,18 +2455,22 @@ final class ClotheslineCardView: NSView, NSDraggingSource {
 
     init(
         item: TendederoItem,
+        cardSize: NSSize = NSSize(width: 92, height: 74),
         onCopy: @escaping (TendederoItem) -> Void,
-        onDelete: @escaping (TendederoItem) -> Void
+        onDelete: @escaping (TendederoItem) -> Void,
+        onHoverChanged: ((TendederoItem, NSView, Bool) -> Void)? = nil
     ) {
         self.item = item
+        self.cardSize = cardSize
         self.onCopy = onCopy
         self.onDelete = onDelete
-        super.init(frame: NSRect(x: 0, y: 0, width: 92, height: 74))
+        self.onHoverChanged = onHoverChanged
+        super.init(frame: NSRect(origin: .zero, size: cardSize))
         wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 92),
-            heightAnchor.constraint(equalToConstant: 74),
+            widthAnchor.constraint(equalToConstant: cardSize.width),
+            heightAnchor.constraint(equalToConstant: cardSize.height),
         ])
     }
 
@@ -2478,13 +2484,23 @@ final class ClotheslineCardView: NSView, NSDraggingSource {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+        onHoverChanged?(item, self, true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+        onHoverChanged?(item, self, false)
+    }
 
     override func mouseDown(with event: NSEvent) {
         let loc = convert(event.locationInWindow, from: nil)
         // Top-right delete button zone when hovered
         if isHovered && loc.x >= bounds.width - 20 && loc.y >= bounds.height - 24 {
+            onHoverChanged?(item, self, false)
             onDelete(item)
             return
         }
@@ -2497,9 +2513,10 @@ final class ClotheslineCardView: NSView, NSDraggingSource {
         let loc = convert(event.locationInWindow, from: nil)
         if hypot(loc.x - start.x, loc.y - start.y) > 5 {
             didDrag = true
+            onHoverChanged?(item, self, false)
             let writer: NSPasteboardWriting = (item.url as NSURL?) ?? ((item.text ?? "") as NSString)
             let dragItem = NSDraggingItem(pasteboardWriter: writer)
-            dragItem.setDraggingFrame(NSRect(x: 8, y: 4, width: 76, height: 54), contents: item.thumbnail)
+            dragItem.setDraggingFrame(NSRect(x: 8, y: 4, width: cardSize.width - 16, height: cardSize.height - 20), contents: item.thumbnail)
             beginDraggingSession(with: [dragItem], event: event, source: self)
         }
     }
@@ -2610,16 +2627,16 @@ final class ClotheslineRopeCanvasView: NSView {
 
 @MainActor
 final class ClotheslineOverflowCardView: NSView {
-    private let extraCount: Int
+    private let totalCount: Int
     private let preview: NSImage
-    private let onHover: () -> Void
+    private let onClick: () -> Void
     private var trackingArea: NSTrackingArea?
     private var isHovered = false
 
-    init(extraCount: Int, preview: NSImage, onHover: @escaping () -> Void) {
-        self.extraCount = extraCount
+    init(totalCount: Int, preview: NSImage, onClick: @escaping () -> Void) {
+        self.totalCount = totalCount
         self.preview = preview
-        self.onHover = onHover
+        self.onClick = onClick
         super.init(frame: NSRect(x: 0, y: 0, width: 92, height: 74))
         wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
@@ -2642,12 +2659,18 @@ final class ClotheslineOverflowCardView: NSView {
     override func mouseEntered(with event: NSEvent) {
         isHovered = true
         needsDisplay = true
-        onHover()
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
         needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        if bounds.contains(loc) {
+            onClick()
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -2666,7 +2689,7 @@ final class ClotheslineOverflowCardView: NSView {
         let clip = NSBezierPath(roundedRect: cardRect, xRadius: 7, yRadius: 7)
         clip.addClip()
         preview.draw(in: cardRect, from: .zero, operation: .sourceOver, fraction: 0.45)
-        nsColor(hex: 0x0B1120, alpha: 0.55).setFill()
+        nsColor(hex: 0x0B1120, alpha: 0.62).setFill()
         NSBezierPath(rect: cardRect).fill()
         NSGraphicsContext.restoreGraphicsState()
 
@@ -2675,13 +2698,134 @@ final class ClotheslineOverflowCardView: NSView {
         clip.lineWidth = isHovered ? 1.5 : 1.0
         clip.stroke()
 
-        let label = "+\(extraCount)" as NSString
+        let label = "5+" as NSString
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 15, weight: .bold),
+            .font: NSFont.systemFont(ofSize: 16, weight: .bold),
             .foregroundColor: nsColor(hex: 0x22D3EE),
         ]
         let sz = label.size(withAttributes: attrs)
-        label.draw(at: NSPoint(x: cardRect.midX - sz.width / 2, y: cardRect.midY - sz.height / 2), withAttributes: attrs)
+        label.draw(at: NSPoint(x: cardRect.midX - sz.width / 2, y: cardRect.midY - sz.height / 2 + 5), withAttributes: attrs)
+
+        let sub = "Ver \(totalCount)" as NSString
+        let subAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 9.5, weight: .semibold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.75),
+        ]
+        let ssz = sub.size(withAttributes: subAttrs)
+        sub.draw(at: NSPoint(x: cardRect.midX - ssz.width / 2, y: cardRect.minY + 5), withAttributes: subAttrs)
+    }
+}
+
+@MainActor
+final class TendederoZoomPreviewView: NSView {
+    private var image: NSImage?
+    private var textContent: String?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(image: NSImage?, text: String?) {
+        self.image = image
+        self.textContent = text
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let outer = bounds.insetBy(dx: 2, dy: 2)
+        let path = NSBezierPath(roundedRect: outer, xRadius: 12, yRadius: 12)
+        nsColor(hex: 0x0B0F19, alpha: 0.98).setFill()
+        path.fill()
+
+        NSGraphicsContext.saveGraphicsState()
+        let contentRect = outer.insetBy(dx: 8, dy: 8)
+        NSBezierPath(roundedRect: contentRect, xRadius: 8, yRadius: 8).addClip()
+        if let textContent, !textContent.isEmpty {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.92),
+            ]
+            (textContent as NSString).draw(in: contentRect.insetBy(dx: 6, dy: 6), withAttributes: attrs)
+        } else if let image {
+            image.draw(in: contentRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        nsColor(hex: 0x22D3EE, alpha: 0.75).setStroke()
+        path.lineWidth = 1.4
+        path.stroke()
+    }
+}
+
+@MainActor
+final class TendederoAllModalContainerView: NSView {
+    let titleLabel = NSTextField(labelWithString: "Todas las capturas")
+    let closeButton = NSButton(title: "✕", target: nil, action: nil)
+    let scrollView = NSScrollView()
+    let gridContainer = NSView()
+    var onClose: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+
+        titleLabel.font = NSFont.systemFont(ofSize: 13.5, weight: .bold)
+        titleLabel.textColor = .white
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        closeButton.bezelStyle = .rounded
+        closeButton.isBordered = false
+        closeButton.font = NSFont.systemFont(ofSize: 13, weight: .bold)
+        closeButton.contentTintColor = NSColor.white.withAlphaComponent(0.7)
+        closeButton.target = self
+        closeButton.action = #selector(handleClose)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+
+        scrollView.hasVerticalScroller = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        gridContainer.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.documentView = gridContainer
+
+        addSubview(titleLabel)
+        addSubview(closeButton)
+        addSubview(scrollView)
+
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+
+            closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            closeButton.widthAnchor.constraint(equalToConstant: 26),
+            closeButton.heightAnchor.constraint(equalToConstant: 26),
+
+            scrollView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func handleClose() {
+        onClose?()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 16, yRadius: 16)
+        nsColor(hex: 0x0B0F19, alpha: 0.97).setFill()
+        path.fill()
+        nsColor(hex: 0x22D3EE, alpha: 0.35).setStroke()
+        path.lineWidth = 1.2
+        path.stroke()
     }
 }
 
@@ -2692,9 +2836,15 @@ final class TendederoClotheslineController {
     private let manager: TendederoManager
     private var panel: NSPanel?
     private let canvas = ClotheslineRopeCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 92))
+    private var previewPanel: NSPanel?
+    private let previewView = TendederoZoomPreviewView(frame: NSRect(x: 0, y: 0, width: 320, height: 220))
+    private var previewHideWork: DispatchWorkItem?
+    private var fullImageCache: [String: NSImage] = [:]
+    private var allModalPanel: NSPanel?
+    private let allModalView = TendederoAllModalContainerView(frame: NSRect(x: 0, y: 0, width: 616, height: 420))
+    private var modalClickMonitor: Any?
     private var isEnabled = true
     private var isPanelVisible = false
-    private var isExpanded = false
     private var autoHideTimer: Timer?
 
     init(manager: TendederoManager) {
@@ -2708,6 +2858,9 @@ final class TendederoClotheslineController {
         statusView.onHover = { [weak self] in
             self?.showPanel()
         }
+        allModalView.onClose = { [weak self] in
+            self?.closeAllModal()
+        }
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -2715,12 +2868,20 @@ final class TendederoClotheslineController {
         statusItem.isVisible = enabled
         if !enabled {
             hidePanel()
+            closeAllModal()
         }
     }
 
     func update(items: [TendederoItem], hasNew: Bool) {
         statusView.update(count: items.count, isOpen: isPanelVisible)
         rebuildCards(items: items)
+        if allModalPanel?.isVisible == true {
+            if items.isEmpty {
+                closeAllModal()
+            } else {
+                rebuildAllModalGrid(items: items)
+            }
+        }
         if hasNew && isEnabled && !items.isEmpty {
             showPanel()
         } else if items.isEmpty && isPanelVisible {
@@ -2766,24 +2927,199 @@ final class TendederoClotheslineController {
     func hidePanel() {
         autoHideTimer?.invalidate()
         autoHideTimer = nil
-        isExpanded = false
+        hideZoomPreviewImmediately()
         panel?.orderOut(nil)
         isPanelVisible = false
         statusView.update(count: manager.items.count, isOpen: false)
     }
 
-    private func expandOverflow() {
-        guard !isExpanded else { return }
-        isExpanded = true
-        rebuildCards(items: manager.items)
-        positionPanel(itemCount: visibleCount(for: manager.items))
-        scheduleAutoHide()
+    private func openAllModal() {
+        guard !manager.items.isEmpty else { return }
+        hideZoomPreviewImmediately()
+        if allModalPanel == nil {
+            let p = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 616, height: 420),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            p.level = .statusBar
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = true
+            p.contentView = allModalView
+            allModalPanel = p
+        }
+        rebuildAllModalGrid(items: manager.items)
+        if let screen = NSScreen.main ?? NSScreen.screens.first, let modal = allModalPanel {
+            let vis = screen.visibleFrame
+            let w: CGFloat = 616
+            let h: CGFloat = 420
+            let x = vis.midX - w / 2
+            let y = vis.midY - h / 2
+            modal.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true)
+            modal.orderFrontRegardless()
+        }
+        installModalOutsideMonitor()
+    }
+
+    private func closeAllModal() {
+        hideZoomPreviewImmediately()
+        allModalPanel?.orderOut(nil)
+        if let monitor = modalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            modalClickMonitor = nil
+        }
+        if isPanelVisible {
+            scheduleAutoHide()
+        }
+    }
+
+    private func installModalOutsideMonitor() {
+        if let monitor = modalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            modalClickMonitor = nil
+        }
+        modalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let modal = self.allModalPanel, modal.isVisible else { return }
+                let loc = NSEvent.mouseLocation
+                if !modal.frame.contains(loc) {
+                    self.closeAllModal()
+                }
+            }
+        }
+    }
+
+    private func rebuildAllModalGrid(items: [TendederoItem]) {
+        allModalView.titleLabel.stringValue = "Capturas en Tendedero (\(items.count))"
+        let grid = allModalView.gridContainer
+        for sub in grid.subviews {
+            sub.removeFromSuperview()
+        }
+
+        let cols = 5
+        let cardW: CGFloat = 108
+        let cardH: CGFloat = 86
+        let gap: CGFloat = 10
+        let rows = max(1, Int(ceil(Double(items.count) / Double(cols))))
+        let totalW = CGFloat(cols) * cardW + CGFloat(cols - 1) * gap
+        let totalH = max(340, CGFloat(rows) * cardH + CGFloat(rows - 1) * gap + 8)
+        grid.frame = NSRect(x: 0, y: 0, width: totalW, height: totalH)
+
+        for (idx, item) in items.enumerated() {
+            let row = idx / cols
+            let col = idx % cols
+            let x = CGFloat(col) * (cardW + gap)
+            let y = totalH - CGFloat(row + 1) * cardH - CGFloat(row) * gap
+            let card = ClotheslineCardView(
+                item: item,
+                cardSize: NSSize(width: cardW, height: cardH),
+                onCopy: { [weak self] it in self?.manager.copyToClipboard(it) },
+                onDelete: { [weak self] it in self?.manager.deleteItem(it) },
+                onHoverChanged: { [weak self] it, view, hovered in
+                    self?.handleCardHover(item: it, cardView: view, hovered: hovered)
+                }
+            )
+            card.translatesAutoresizingMaskIntoConstraints = true
+            card.frame = NSRect(x: x, y: y, width: cardW, height: cardH)
+            grid.addSubview(card)
+        }
+    }
+
+    private func handleCardHover(item: TendederoItem, cardView: NSView, hovered: Bool) {
+        if !hovered {
+            previewHideWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.previewPanel?.orderOut(nil)
+            }
+            previewHideWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+            return
+        }
+
+        previewHideWork?.cancel()
+        previewHideWork = nil
+
+        let fullImg = resolvePreviewImage(for: item)
+        previewView.update(image: fullImg, text: item.text)
+
+        if previewPanel == nil {
+            let p = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 420, height: 280),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            p.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = true
+            p.ignoresMouseEvents = true
+            p.contentView = previewView
+            previewPanel = p
+        }
+
+        guard let win = cardView.window,
+              let screen = win.screen ?? NSScreen.main ?? NSScreen.screens.first,
+              let previewPanel else { return }
+
+        let targetSize: NSSize
+        if let text = item.text, !text.isEmpty {
+            targetSize = NSSize(width: 420, height: 240)
+        } else {
+            let imgSize = fullImg.size
+            let maxW: CGFloat = 480
+            let maxH: CGFloat = 340
+            let aspect = imgSize.height > 0 ? (imgSize.width / imgSize.height) : 1.5
+            var w = maxW
+            var h = w / max(0.3, aspect)
+            if h > maxH {
+                h = maxH
+                w = h * aspect
+            }
+            targetSize = NSSize(width: max(220, w), height: max(150, h))
+        }
+
+        let rectInWin = cardView.convert(cardView.bounds, to: nil)
+        let cardScreenRect = win.convertToScreen(rectInWin)
+        let vis = screen.visibleFrame
+
+        var x = cardScreenRect.midX - targetSize.width / 2
+        x = max(vis.minX + 8, min(vis.maxX - targetSize.width - 8, x))
+
+        var y = cardScreenRect.minY - targetSize.height - 8
+        if y < vis.minY + 8 {
+            y = min(vis.maxY - targetSize.height - 8, cardScreenRect.maxY + 8)
+        }
+
+        previewPanel.setFrame(NSRect(x: x, y: y, width: targetSize.width, height: targetSize.height), display: true)
+        previewPanel.orderFrontRegardless()
+    }
+
+    private func hideZoomPreviewImmediately() {
+        previewHideWork?.cancel()
+        previewHideWork = nil
+        previewPanel?.orderOut(nil)
+    }
+
+    private func resolvePreviewImage(for item: TendederoItem) -> NSImage {
+        if let cached = fullImageCache[item.id] {
+            return cached
+        }
+        if let url = item.url, let loaded = NSImage(contentsOf: url) {
+            if fullImageCache.count > 24 {
+                fullImageCache.removeAll()
+            }
+            fullImageCache[item.id] = loaded
+            return loaded
+        }
+        return item.thumbnail
     }
 
     private func visibleCount(for items: [TendederoItem]) -> Int {
-        if isExpanded {
-            return min(12, items.count)
-        }
         return min(5, items.count)
     }
 
@@ -2792,6 +3128,10 @@ final class TendederoClotheslineController {
         autoHideTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if self.allModalPanel?.isVisible == true || self.previewPanel?.isVisible == true {
+                    self.scheduleAutoHide()
+                    return
+                }
                 if let frame = self.panel?.frame, frame.contains(NSEvent.mouseLocation) {
                     self.scheduleAutoHide()
                     return
@@ -2803,7 +3143,7 @@ final class TendederoClotheslineController {
 
     private func positionPanel(itemCount: Int) {
         guard let panel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let count = max(1, min(12, itemCount))
+        let count = max(1, min(5, itemCount))
         let width = CGFloat(count * 98 + 32)
         let height: CGFloat = 92
         let visible = screen.visibleFrame
@@ -2817,27 +3157,33 @@ final class TendederoClotheslineController {
             canvas.cardsStack.removeArrangedSubview(v)
             v.removeFromSuperview()
         }
-        if !isExpanded && items.count > 5 {
+        if items.count > 5 {
             for item in items.prefix(4) {
                 let card = ClotheslineCardView(
                     item: item,
                     onCopy: { [weak self] it in self?.manager.copyToClipboard(it) },
-                    onDelete: { [weak self] it in self?.manager.deleteItem(it) }
+                    onDelete: { [weak self] it in self?.manager.deleteItem(it) },
+                    onHoverChanged: { [weak self] it, view, hovered in
+                        self?.handleCardHover(item: it, cardView: view, hovered: hovered)
+                    }
                 )
                 canvas.cardsStack.addArrangedSubview(card)
             }
             let overflow = ClotheslineOverflowCardView(
-                extraCount: items.count - 4,
+                totalCount: items.count,
                 preview: items[4].thumbnail,
-                onHover: { [weak self] in self?.expandOverflow() }
+                onClick: { [weak self] in self?.openAllModal() }
             )
             canvas.cardsStack.addArrangedSubview(overflow)
         } else {
-            for item in items.prefix(12) {
+            for item in items.prefix(5) {
                 let card = ClotheslineCardView(
                     item: item,
                     onCopy: { [weak self] it in self?.manager.copyToClipboard(it) },
-                    onDelete: { [weak self] it in self?.manager.deleteItem(it) }
+                    onDelete: { [weak self] it in self?.manager.deleteItem(it) },
+                    onHoverChanged: { [weak self] it, view, hovered in
+                        self?.handleCardHover(item: it, cardView: view, hovered: hovered)
+                    }
                 )
                 canvas.cardsStack.addArrangedSubview(card)
             }
@@ -2846,6 +3192,7 @@ final class TendederoClotheslineController {
 
     func teardown() {
         hidePanel()
+        closeAllModal()
         NSStatusBar.system.removeStatusItem(statusItem)
     }
 }
