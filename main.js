@@ -10,6 +10,10 @@ const {
   downloadCatalogItem,
   deleteCatalogItem,
 } = require('./lib/wallpaper-catalog');
+const {
+  sanitizeTrackpadGesturesConfig,
+  buildTrackpadHandlerArgs,
+} = require('./lib/trackpad-gestures');
 
 // Disable GPU acceleration to fix black screen issues on some Macs
 app.disableHardwareAcceleration();
@@ -83,6 +87,7 @@ function loadConfig(forceReload = false) {
     enableTendedero: true,
     batteryMode: 'both',
     wallpaper: sanitizeWallpaperConfig({}),
+    trackpadGestures: sanitizeTrackpadGesturesConfig({}),
   };
 
   try {
@@ -90,6 +95,7 @@ function loadConfig(forceReload = false) {
       const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
       cachedConfig = { ...defaults, ...parsed };
       cachedConfig.wallpaper = sanitizeWallpaperConfig(parsed.wallpaper);
+      cachedConfig.trackpadGestures = sanitizeTrackpadGesturesConfig(parsed.trackpadGestures);
       if (!VALID_BATTERY_MODES.includes(cachedConfig.batteryMode)) {
         cachedConfig.batteryMode = 'both';
       }
@@ -527,6 +533,30 @@ function findAndExecuteAction(buttonId, interactionType, flags) {
 // Mapa de teclas de sistema que no deben triggerear clics por sí solas
 const SYSTEM_MODIFIER_KEYS = [54, 55, 56, 57, 58, 59, 60, 61, 62, 63];
 
+function executeTrackpadSeek(direction, seconds) {
+  const delta = direction === 'backward' ? -Math.abs(seconds || 5) : Math.abs(seconds || 5);
+  const script = `
+    if application "Spotify" is running then
+      tell application "Spotify"
+        set curPos to player position
+        set nextPos to curPos + (${delta})
+        if nextPos < 0 then set nextPos to 0
+        set player position to nextPos
+      end tell
+    else if application "Music" is running then
+      tell application "Music"
+        set curPos to player position
+        set nextPos to curPos + (${delta})
+        if nextPos < 0 then set nextPos to 0
+        set player position to nextPos
+      end tell
+    end if
+  `;
+  execFile('osascript', ['-e', script], (err) => {
+    if (err) console.error('Trackpad seek error:', err.message);
+  });
+}
+
 function startNativeHelper() {
   if (nativeHelper) nativeHelper.kill();
 
@@ -540,7 +570,10 @@ function startNativeHelper() {
   }
 
   const config = loadConfig();
-  const args = config.invertScroll ? ['--invert-scroll'] : [];
+  const args = [
+    ...(config.invertScroll ? ['--invert-scroll'] : []),
+    ...buildTrackpadHandlerArgs(config.trackpadGestures),
+  ];
 
   nativeHelper = spawn(helperPath, args);
   
@@ -550,6 +583,11 @@ function startNativeHelper() {
       if (line.startsWith('{')) {
         try {
           const event = JSON.parse(line);
+          if (event.type === 'trackpad-seek') {
+            const cfg = loadConfig();
+            executeTrackpadSeek(event.direction, cfg.trackpadGestures?.seekSeconds || 5);
+            return;
+          }
           const ts = Date.now();
           console.log('Evento Nativo:', { ...event, _ts: ts }); // Debug log
           // Identificar el botón de forma robusta
@@ -899,7 +937,24 @@ ipcMain.handle('get-app-status', () => {
     enableTouchBar: config.enableTouchBar !== false,
     enableTendedero: config.enableTendedero !== false,
     batteryMode: VALID_BATTERY_MODES.includes(config.batteryMode) ? config.batteryMode : 'both',
+    trackpadGestures: sanitizeTrackpadGesturesConfig(config.trackpadGestures),
   };
+});
+
+ipcMain.handle('set-trackpad-gestures', (event, settings) => {
+  const current = loadConfig().trackpadGestures || {};
+  const merged = {
+    ...current,
+    ...(settings || {}),
+    edges: {
+      ...(current.edges || {}),
+      ...((settings && settings.edges) || {}),
+    },
+  };
+  const trackpadGestures = sanitizeTrackpadGesturesConfig(merged);
+  saveConfig({ trackpadGestures });
+  startNativeHelper();
+  return { success: true, trackpadGestures };
 });
 
 ipcMain.handle('save-button-config', (event, config) => {

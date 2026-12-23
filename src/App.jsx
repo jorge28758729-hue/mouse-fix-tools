@@ -3,9 +3,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { 
   MousePointer2, Settings2, Plus, Trash2, Settings, Monitor, Zap, Cpu, Check, X,
   Keyboard, AppWindow, Globe, ArrowLeft, ArrowRight, XCircle, Search, MousePointerClick,
-  Camera, Activity, AlertTriangle, Layers, BatteryCharging, Film
+  Camera, Activity, AlertTriangle, Layers, BatteryCharging, Film, Hand
 } from 'lucide-react';
 import WallpaperTab from './components/WallpaperTab';
+import TrackpadTab from './components/TrackpadTab';
 
 function extractButtonBindings(config) {
   if (!config || typeof config !== 'object') return {};
@@ -77,6 +78,13 @@ const App = () => {
   const [status, setStatus] = useState('Verificando...');
   const [appName, setAppName] = useState('MOUSE FIX');
   const [invertScroll, setInvertScroll] = useState(false);
+  const [trackpadGestures, setTrackpadGestures] = useState({
+    enabled: true,
+    edgeWidth: 0.12,
+    sensitivity: 1.0,
+    seekSeconds: 5,
+    edges: { right: true, left: true, top: true, bottom: true },
+  });
   const [autoStart, setAutoStart] = useState(false);
   const [showMenuBarMonitor, setShowMenuBarMonitor] = useState(true);
   const [enableTouchBar, setEnableTouchBar] = useState(true);
@@ -118,6 +126,9 @@ const App = () => {
         setEnableTouchBar(res.enableTouchBar !== false);
         setEnableTendedero(res.enableTendedero !== false);
         setBatteryMode(res.batteryMode || 'both');
+        if (res.trackpadGestures) {
+          setTrackpadGestures(res.trackpadGestures);
+        }
       });
 
       const refreshExternalApps = () => {
@@ -413,12 +424,44 @@ const App = () => {
             <Film size={14} />
             Fondo de Video
           </button>
+          <button
+            onClick={() => setActiveSection('trackpad')}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
+              activeSection === 'trackpad'
+                ? 'bg-cyan-600/25 text-cyan-300 border border-cyan-400/30'
+                : 'text-white/50 hover:text-white/80'
+            }`}
+          >
+            <Hand size={14} />
+            Trackpad (Fn)
+          </button>
         </div>
       </div>
 
       {activeSection === 'wallpaper' ? (
         <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
           <WallpaperTab />
+        </main>
+      ) : activeSection === 'trackpad' ? (
+        <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
+          <TrackpadTab
+            config={trackpadGestures}
+            onUpdate={async (partial) => {
+              const next = {
+                ...trackpadGestures,
+                ...partial,
+                edges: {
+                  ...trackpadGestures.edges,
+                  ...(partial.edges || {}),
+                },
+              };
+              setTrackpadGestures(next);
+              const res = await window.electronAPI?.setTrackpadGestures?.(next);
+              if (res?.trackpadGestures) {
+                setTrackpadGestures(res.trackpadGestures);
+              }
+            }}
+          />
         </main>
       ) : (
       <main className="flex-1 overflow-hidden flex flex-col space-y-6 relative z-10 shrink-0">

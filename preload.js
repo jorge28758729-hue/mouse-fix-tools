@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getAppStatus: () => ipcRenderer.invoke('get-app-status'),
   saveButtonConfig: (config) => ipcRenderer.invoke('save-button-config', config),
   setInvertScroll: (enabled) => ipcRenderer.invoke('set-invert-scroll', enabled),
+  setTrackpadGestures: (settings) => ipcRenderer.invoke('set-trackpad-gestures', settings),
   listApps: () => ipcRenderer.invoke('list-apps'),
   openAccessibilitySettings: () => ipcRenderer.invoke('open-accessibility-settings'),
   setAutoStart: (enabled) => ipcRenderer.invoke('set-auto-start', enabled),
