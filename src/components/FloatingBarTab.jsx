@@ -153,6 +153,21 @@ export default function FloatingBarTab({ config, onUpdate }) {
             {config?.edgeHover !== false ? 'Activado' : 'Desactivado'}
           </button>
         </div>
+
+        <div className="flex items-center justify-between">
+          <div>
+            <span className="text-xs text-white/75 font-semibold block">Ocultar Barra de Tareas de Windows</span>
+            <span className="text-[10px] text-white/40">Se restaura automáticamente si desactivas esta opción o cierras MOUSE FIX.</span>
+          </div>
+          <button
+            onClick={() => onUpdate({ hideWindowsTaskbar: !config?.hideWindowsTaskbar })}
+            className={`px-3 py-1 rounded-lg text-xs font-bold shrink-0 ${
+              config?.hideWindowsTaskbar ? 'bg-amber-500 text-black' : 'bg-white/10 text-white/50'
+            }`}
+          >
+            {config?.hideWindowsTaskbar ? 'Oculta' : 'Visible'}
+          </button>
+        </div>
       </div>
 
       {/* Ubicación de Barra y Tendedero */}

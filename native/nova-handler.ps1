@@ -766,6 +766,19 @@ public class NovaHandler
         _maskWinKey = enabled;
     }
 
+    public static void SetTaskbarVisible(bool visible)
+    {
+        int cmd = visible ? 5 : 0; // SW_SHOW : SW_HIDE
+        IntPtr primary = FindWindow("Shell_TrayWnd", null);
+        if (primary != IntPtr.Zero) ShowWindow(primary, cmd);
+
+        IntPtr sec = IntPtr.Zero;
+        while ((sec = FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+        {
+            ShowWindow(sec, cmd);
+        }
+    }
+
     public static void Run(bool initialInvertScroll)
     {
         _invertScroll = initialInvertScroll;
@@ -818,6 +831,9 @@ $null = $stdinJob.AddScript({
                 }
                 'set-mask-win-key' {
                     [NovaHandler]::SetMaskWinKey([bool]$msg.enabled)
+                }
+                'set-taskbar-visible' {
+                    [NovaHandler]::SetTaskbarVisible([bool]$msg.enabled)
                 }
                 'attach-wallpaper' {
                     [NovaHandler]::AttachWallpaper([int64]$msg.hwnd)

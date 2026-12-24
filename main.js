@@ -131,6 +131,7 @@ function loadConfig(forceReload = false) {
       metrics: { net: true, cpu: true, ram: true, battery: true },
       showClock: true,
       clockStyle: 'modern-digital',
+      hideWindowsTaskbar: false,
       favorites: [],
     },
   };
@@ -508,6 +509,9 @@ function startNativeHelper() {
             cmd: 'set-mask-win-key',
             enabled: Boolean(fb.enabled && !fb.alwaysVisible && (fb.triggerKey || 'lwin') === 'lwin'),
           });
+          if (fb.hideWindowsTaskbar) {
+            sendNativeCommand({ cmd: 'set-taskbar-visible', enabled: false });
+          }
           sendNativeCommand({ cmd: 'list-windows' });
           continue;
         }
@@ -1125,6 +1129,7 @@ app.on('activate', () => {
 app.on('before-quit', () => {
   app.isQuiting = true;
   pingMonitor.stop(false);
+  sendNativeCommand({ cmd: 'set-taskbar-visible', enabled: true });
   if (metricsTimer) clearInterval(metricsTimer);
   if (tendederoTimer) clearInterval(tendederoTimer);
   if (popoverWindow && !popoverWindow.isDestroyed()) {
@@ -1418,6 +1423,10 @@ ipcMain.handle('floating-bar-set-config', async (event, partial = {}) => {
   sendNativeCommand({
     cmd: 'set-mask-win-key',
     enabled: Boolean(next.enabled && !next.alwaysVisible && (next.triggerKey || 'lwin') === 'lwin'),
+  });
+  sendNativeCommand({
+    cmd: 'set-taskbar-visible',
+    enabled: !next.hideWindowsTaskbar,
   });
   if (tendederoWindow && !tendederoWindow.isDestroyed()) {
     tendederoWindow.loadFile(path.join(__dirname, 'tendedero.html'), {
