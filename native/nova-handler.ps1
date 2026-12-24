@@ -1,0 +1,469 @@
+param(
+    [switch]$InvertScroll
+)
+
+$ErrorActionPreference = 'Stop'
+
+$csharpSource = @'
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+public class NovaHandler
+{
+    private const int WH_KEYBOARD_LL = 13;
+    private const int WH_MOUSE_LL = 14;
+
+    private const int WM_MOUSEMOVE = 0x0200;
+    private const int WM_MBUTTONDOWN = 0x0207;
+    private const int WM_MBUTTONUP = 0x0208;
+    private const int WM_MOUSEWHEEL = 0x020A;
+    private const int WM_XBUTTONDOWN = 0x020B;
+    private const int WM_XBUTTONUP = 0x020C;
+
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_KEYUP = 0x0101;
+    private const int WM_SYSKEYDOWN = 0x0104;
+    private const int WM_SYSKEYUP = 0x0105;
+
+    private const uint MOUSEEVENTF_WHEEL = 0x0800;
+    private const uint INPUT_KEYBOARD = 1;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
+
+    private static readonly IntPtr SYNTHETIC_TAG = new IntPtr(0x4E4F5641); // "NOVA"
+
+    // Modifier bitmask matching main.js MODIFIERS
+    private const int MOD_COMMAND = 1048576; // Win key
+    private const int MOD_SHIFT = 131072;
+    private const int MOD_ALT = 524288;
+    private const int MOD_CONTROL = 262144;
+
+    private static IntPtr _mouseHook = IntPtr.Zero;
+    private static IntPtr _keyHook = IntPtr.Zero;
+    private static LowLevelProc _mouseProc;
+    private static LowLevelProc _keyProc;
+
+    private static volatile bool _invertScroll = false;
+    private static int _activeButtons = 0;
+    private static DateTime _lastRawMouseTime = DateTime.MinValue;
+    private static readonly object _stdoutLock = new object();
+
+    public delegate IntPtr LowLevelProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int x; public int y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSLLHOOKSTRUCT
+    {
+        public POINT pt;
+        public uint mouseData;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KBDLLHOOKSTRUCT
+    {
+        public uint vkCode;
+        public uint scanCode;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT
+    {
+        public uint type;
+        public INPUTUNION u;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct INPUTUNION
+    {
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public MOUSEINPUT mi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWINPUTDEVICE
+    {
+        public ushort usUsagePage;
+        public ushort usUsage;
+        public uint dwFlags;
+        public IntPtr hwndTarget;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWINPUTHEADER
+    {
+        public uint dwType;
+        public uint dwSize;
+        public IntPtr hDevice;
+        public IntPtr wParam;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr GetModuleHandle(string lpModuleName);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, IntPtr dwExtraInfo);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] pRawInputDevices, uint uiNumDevices, uint cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    private class RawInputForm : Form
+    {
+        public RawInputForm()
+        {
+            this.ShowInTaskbar = false;
+            this.WindowState = FormWindowState.Minimized;
+            this.FormBorderStyle = FormBorderStyle.None;
+            this.Opacity = 0;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            var rid = new RAWINPUTDEVICE[1];
+            rid[0].usUsagePage = 0x01; // Generic Desktop
+            rid[0].usUsage = 0x02;     // Mouse
+            rid[0].dwFlags = 0x00000100; // RIDEV_INPUTSINK
+            rid[0].hwndTarget = this.Handle;
+            RegisterRawInputDevices(rid, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x00FF) // WM_INPUT
+            {
+                uint dwSize = 0;
+                GetRawInputData(m.LParam, 0x10000003, IntPtr.Zero, ref dwSize, (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER)));
+                if (dwSize > 0)
+                {
+                    IntPtr buffer = Marshal.AllocHGlobal((int)dwSize);
+                    try
+                    {
+                        if (GetRawInputData(m.LParam, 0x10000003, buffer, ref dwSize, (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER))) == dwSize)
+                        {
+                            var header = (RAWINPUTHEADER)Marshal.PtrToStructure(buffer, typeof(RAWINPUTHEADER));
+                            // Physical external mice have non-zero hDevice; Precision Touchpad synthesized scroll often has hDevice == Zero
+                            if (header.hDevice != IntPtr.Zero)
+                            {
+                                _lastRawMouseTime = DateTime.UtcNow;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(buffer);
+                    }
+                }
+            }
+            base.WndProc(ref m);
+        }
+    }
+
+    private static void Emit(string json)
+    {
+        lock (_stdoutLock)
+        {
+            Console.WriteLine(json);
+            Console.Out.Flush();
+        }
+    }
+
+    private static int GetModifierFlags()
+    {
+        int flags = 0;
+        if ((GetAsyncKeyState(0x5B) & 0x8000) != 0 || (GetAsyncKeyState(0x5C) & 0x8000) != 0) flags |= MOD_COMMAND;
+        if ((GetAsyncKeyState(0x10) & 0x8000) != 0) flags |= MOD_SHIFT;
+        if ((GetAsyncKeyState(0x12) & 0x8000) != 0) flags |= MOD_ALT;
+        if ((GetAsyncKeyState(0x11) & 0x8000) != 0) flags |= MOD_CONTROL;
+        return flags;
+    }
+
+    private static IntPtr MouseCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0)
+        {
+            var info = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+            if (info.dwExtraInfo == SYNTHETIC_TAG)
+            {
+                return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+            }
+
+            int msg = wParam.ToInt32();
+            int flags = GetModifierFlags();
+
+            if (msg == WM_MBUTTONDOWN)
+            {
+                _activeButtons++;
+                Emit("{\"type\":\"button-down\",\"button\":2,\"x\":" + info.pt.x + ",\"y\":" + info.pt.y + ",\"flags\":" + flags + "}");
+            }
+            else if (msg == WM_MBUTTONUP)
+            {
+                if (_activeButtons > 0) _activeButtons--;
+                Emit("{\"type\":\"button-up\",\"button\":2,\"x\":" + info.pt.x + ",\"y\":" + info.pt.y + ",\"flags\":" + flags + "}");
+            }
+            else if (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP)
+            {
+                int xbtn = (int)((info.mouseData >> 16) & 0xFFFF);
+                int btnId = xbtn == 1 ? 3 : 4;
+                string evType = (msg == WM_XBUTTONDOWN) ? "button-down" : "button-up";
+                if (msg == WM_XBUTTONDOWN) _activeButtons++; else if (_activeButtons > 0) _activeButtons--;
+                Emit("{\"type\":\"" + evType + "\",\"button\":" + btnId + ",\"x\":" + info.pt.x + ",\"y\":" + info.pt.y + ",\"flags\":" + flags + "}");
+            }
+            else if (msg == WM_MOUSEMOVE && _activeButtons > 0)
+            {
+                Emit("{\"type\":\"mouse-move\",\"x\":" + info.pt.x + ",\"y\":" + info.pt.y + ",\"flags\":" + flags + "}");
+            }
+            else if (msg == WM_MOUSEWHEEL && _invertScroll)
+            {
+                // Only invert if recent raw input came from a real hardware mouse device
+                bool fromRealMouse = (DateTime.UtcNow - _lastRawMouseTime).TotalMilliseconds < 120;
+                if (fromRealMouse)
+                {
+                    short delta = (short)((info.mouseData >> 16) & 0xFFFF);
+                    mouse_event(MOUSEEVENTF_WHEEL, 0, 0, -delta, SYNTHETIC_TAG);
+                    return new IntPtr(1);
+                }
+            }
+        }
+        return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+    }
+
+    private static IntPtr KeyCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0)
+        {
+            var info = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+            if (info.dwExtraInfo == SYNTHETIC_TAG)
+            {
+                return CallNextHookEx(_keyHook, nCode, wParam, lParam);
+            }
+
+            int msg = wParam.ToInt32();
+            bool isDown = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+            bool isUp = (msg == WM_KEYUP || msg == WM_SYSKEYUP);
+            if (isDown || isUp)
+            {
+                int flags = GetModifierFlags();
+                string evType = isDown ? "key-down" : "key-up";
+                Emit("{\"type\":\"" + evType + "\",\"keyCode\":" + info.vkCode + ",\"flags\":" + flags + ",\"isRepeat\":false}");
+            }
+        }
+        return CallNextHookEx(_keyHook, nCode, wParam, lParam);
+    }
+
+    private static INPUT MakeKey(ushort vk, bool up)
+    {
+        uint flags = up ? KEYEVENTF_KEYUP : 0;
+        if (vk == 0x5B || vk == 0x5C || vk == 0x2D || vk == 0x2E || vk == 0x24 || vk == 0x23 ||
+            vk == 0x21 || vk == 0x22 || (vk >= 0x25 && vk <= 0x28))
+        {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        return new INPUT
+        {
+            type = INPUT_KEYBOARD,
+            u = new INPUTUNION
+            {
+                ki = new KEYBDINPUT { wVk = vk, wScan = 0, dwFlags = flags, time = 0, dwExtraInfo = SYNTHETIC_TAG }
+            }
+        };
+    }
+
+    public static void SendShortcut(ushort[] vks)
+    {
+        var list = new List<INPUT>();
+        foreach (var vk in vks) list.Add(MakeKey(vk, false));
+        for (int i = vks.Length - 1; i >= 0; i--) list.Add(MakeKey(vks[i], true));
+        SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    public static void AttachWallpaper(long hwndLong)
+    {
+        IntPtr child = new IntPtr(hwndLong);
+        IntPtr progman = FindWindow("Progman", null);
+        IntPtr result;
+        SendMessageTimeout(progman, 0x052C, new IntPtr(0), IntPtr.Zero, 0, 1000, out result);
+
+        IntPtr workerw = IntPtr.Zero;
+        EnumWindows((tophandle, topparamhandle) =>
+        {
+            IntPtr shellView = FindWindowEx(tophandle, IntPtr.Zero, "SHELLDLL_DefView", null);
+            if (shellView != IntPtr.Zero)
+            {
+                workerw = FindWindowEx(IntPtr.Zero, tophandle, "WorkerW", null);
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        if (workerw != IntPtr.Zero)
+        {
+            SetParent(child, workerw);
+            SetWindowPos(child, IntPtr.Zero, 0, 0, Screen.PrimaryScreen.Bounds.Width, Screen.PrimaryScreen.Bounds.Height, 0x0040);
+        }
+    }
+
+    public static void DetachWallpaper(long hwndLong)
+    {
+        SetParent(new IntPtr(hwndLong), IntPtr.Zero);
+    }
+
+    public static void SetInvertScroll(bool enabled)
+    {
+        _invertScroll = enabled;
+    }
+
+    public static void Run(bool initialInvertScroll)
+    {
+        _invertScroll = initialInvertScroll;
+        _mouseProc = MouseCallback;
+        _keyProc = KeyCallback;
+
+        IntPtr hMod = GetModuleHandle(null);
+        _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
+        _keyHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyProc, hMod, 0);
+
+        Emit("{\"type\":\"ready\",\"mouseHook\":" + (_mouseHook != IntPtr.Zero ? "true" : "false") + ",\"keyHook\":" + (_keyHook != IntPtr.Zero ? "true" : "false") + "}");
+
+        var form = new RawInputForm();
+        Application.Run(form);
+
+        if (_mouseHook != IntPtr.Zero) UnhookWindowsHookEx(_mouseHook);
+        if (_keyHook != IntPtr.Zero) UnhookWindowsHookEx(_keyHook);
+    }
+}
+'@
+
+Add-Type -TypeDefinition $csharpSource -ReferencedAssemblies System.Windows.Forms, System.Drawing
+
+# Background thread to read JSON commands from stdin
+$stdinJob = [PowerShell]::Create()
+$null = $stdinJob.AddScript({
+    while ($true) {
+        $line = [Console]::In.ReadLine()
+        if ($null -eq $line) { break }
+        $trimmed = $line.Trim()
+        if (-not $trimmed) { continue }
+        try {
+            $msg = $trimmed | ConvertFrom-Json
+            switch ($msg.cmd) {
+                'ping' {
+                    [Console]::WriteLine('{"type":"pong"}')
+                    [Console]::Out.Flush()
+                }
+                'set-invert-scroll' {
+                    [NovaHandler]::SetInvertScroll([bool]$msg.enabled)
+                }
+                'attach-wallpaper' {
+                    [NovaHandler]::AttachWallpaper([int64]$msg.hwnd)
+                }
+                'detach-wallpaper' {
+                    [NovaHandler]::DetachWallpaper([int64]$msg.hwnd)
+                }
+                'send-key' {
+                    $vks = New-Object System.Collections.Generic.List[uint16]
+                    foreach ($m in $msg.modifiers) {
+                        switch ($m) {
+                            'ctrl'  { $vks.Add(0x11) }
+                            'shift' { $vks.Add(0x10) }
+                            'alt'   { $vks.Add(0x12) }
+                            'cmd'   { $vks.Add(0x5B) }
+                            'win'   { $vks.Add(0x5B) }
+                        }
+                    }
+                    $vks.Add([uint16]$msg.keyCode)
+                    [NovaHandler]::SendShortcut($vks.ToArray())
+                }
+                'system-action' {
+                    switch ($msg.action) {
+                        'task-view'    { [NovaHandler]::SendShortcut(@(0x5B, 0x09)) }       # Win+Tab
+                        'show-desktop' { [NovaHandler]::SendShortcut(@(0x5B, 0x44)) }       # Win+D
+                        'search'       { [NovaHandler]::SendShortcut(@(0x5B, 0x53)) }       # Win+S
+                        'screenshot'   { [NovaHandler]::SendShortcut(@(0x5B, 0x10, 0x53)) } # Win+Shift+S
+                        'volume-up'    { [NovaHandler]::SendShortcut(@(0xAF)) }             # VK_VOLUME_UP
+                        'volume-down'  { [NovaHandler]::SendShortcut(@(0xAE)) }             # VK_VOLUME_DOWN
+                        'volume-mute'  { [NovaHandler]::SendShortcut(@(0xAD)) }             # VK_VOLUME_MUTE
+                    }
+                }
+                'exit' {
+                    [Environment]::Exit(0)
+                }
+            }
+        } catch {
+            # Ignore malformed stdin line
+        }
+    }
+})
+$null = $stdinJob.BeginInvoke()
+
+[NovaHandler]::Run([bool]$InvertScroll)
