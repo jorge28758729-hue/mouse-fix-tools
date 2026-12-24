@@ -579,7 +579,14 @@ function startNativeHelper() {
           continue;
         }
 
-        const mappedType = event.type === 'mouse-move' ? 'mouse-drag' : event.type;
+        const mappedType =
+          event.type === 'mouse-move'
+            ? 'mouse-drag'
+            : event.type === 'button-down'
+            ? 'mouse-down'
+            : event.type === 'button-up'
+            ? 'mouse-up'
+            : event.type;
         if (event.type === 'mouse-move') {
           for (const [activeId, st] of buttonStates.entries()) {
             if (st.lastDown > st.lastUp) {

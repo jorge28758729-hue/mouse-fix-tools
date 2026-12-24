@@ -118,79 +118,76 @@ const App = () => {
   };
 
   useEffect(() => {
-    if (window.electronAPI) {
-      window.electronAPI.getAppStatus().then(res => {
-        setStatus(`v${res.version} - Estable`);
-        setButtons(extractButtonBindings(res.config));
-        setAppName(res.appName || 'MOUSE FIX');
-        setInvertScroll(res.invertScroll || false);
-        setAutoStart(res.autoStart || false);
-        setShowMenuBarMonitor(res.showMenuBarMonitor !== false);
-        setEnableTendedero(res.enableTendedero !== false);
-        setBatteryMode(res.batteryMode || 'menubar');
-        if (res.floatingBar) setFloatingBar(res.floatingBar);
-      });
+    if (!window.electronAPI) return;
+    window.electronAPI.getAppStatus().then((res) => {
+      setStatus(`v${res.version} - Estable`);
+      setButtons(extractButtonBindings(res.config));
+      setAppName(res.appName || 'MOUSE FIX');
+      setInvertScroll(res.invertScroll || false);
+      setAutoStart(res.autoStart || false);
+      setShowMenuBarMonitor(res.showMenuBarMonitor !== false);
+      setEnableTendedero(res.enableTendedero !== false);
+      setBatteryMode(res.batteryMode || 'menubar');
+      if (res.floatingBar) setFloatingBar(res.floatingBar);
+    });
 
-      const offBarSettings = window.electronAPI.onBarSettingsUpdated?.((settings) => {
-        if (typeof settings?.showMenuBarMonitor === 'boolean') {
-          setShowMenuBarMonitor(settings.showMenuBarMonitor);
-        }
-        if (typeof settings?.enableTendedero === 'boolean') {
-          setEnableTendedero(settings.enableTendedero);
-        }
-        if (typeof settings?.batteryMode === 'string') {
-          setBatteryMode(settings.batteryMode);
-        }
-      });
+    const offBarSettings = window.electronAPI.onBarSettingsUpdated?.((settings) => {
+      if (typeof settings?.showMenuBarMonitor === 'boolean') {
+        setShowMenuBarMonitor(settings.showMenuBarMonitor);
+      }
+      if (typeof settings?.enableTendedero === 'boolean') {
+        setEnableTendedero(settings.enableTendedero);
+      }
+      if (typeof settings?.batteryMode === 'string') {
+        setBatteryMode(settings.batteryMode);
+      }
+    });
 
-      let lastPhysicalEventTime = 0;
+    return () => {
+      if (offBarSettings) offBarSettings();
+    };
+  }, []);
 
-      const removeListener = window.electronAPI.onNativeEvent((event) => {
-        if (isDetecting) {
-          const now = Date.now();
-          const isPhysical = event.button !== null || event.keyCode !== undefined;
-          
-          if (isPhysical) {
-            lastPhysicalEventTime = now;
-          }
+  useEffect(() => {
+    if (!window.electronAPI) return;
+    const removeListener = window.electronAPI.onNativeEvent((event) => {
+      if (isDetecting && (event.type === 'button-down' || event.type === 'key-down')) {
+        const hasButton = typeof event.button === 'number';
+        const buttonId = event.buttonId || (hasButton ? `mouse-${event.button}` : `key-${event.keyCode}`);
+        const mouseNames = { 2: 'Botón Central (Rueda)', 3: 'Botón Lateral 1 (Atrás)', 4: 'Botón Lateral 2 (Adelante)' };
+        let buttonName = hasButton
+          ? mouseNames[event.button] || `Botón ${event.button}`
+          : `Tecla ${KEY_NAMES[event.keyCode] || event.keyCode}`;
 
-          // Ignorar system-button si acabamos de recibir un evento físico (evitar duplicados)
-          if (event.buttonId?.startsWith('system-') && (now - lastPhysicalEventTime < 50)) {
-            return;
-          }
-
-          let buttonId = event.buttonId || (event.button !== null ? `mouse-${event.button}` : `key-${event.keyCode}`);
-          let buttonName = event.button !== null ? `Botón ${event.button}` : `Tecla ${event.keyCode}`;
-          
-          if (buttonId === 'copilot-button') {
-            buttonName = 'Botón Copilot';
-          }
-          
-          setDetectedButton({ id: buttonId, name: buttonName });
-          setIsDetecting(false);
-          setShowConfig(true);
+        if (buttonId === 'copilot-button') {
+          buttonName = 'Botón Copilot';
         }
 
-        if (isRecording && event.type === 'key-down') {
-          const mods = [];
-          if (event.flags & MODIFIERS_RAW.COMMAND) mods.push('command');
-          if (event.flags & MODIFIERS_RAW.SHIFT) mods.push('shift');
-          if (event.flags & MODIFIERS_RAW.ALT) mods.push('option');
-          if (event.flags & MODIFIERS_RAW.CONTROL) mods.push('control');
-          
-          const keyName = KEY_NAMES[event.keyCode] || String.fromCharCode(65 + (event.keyCode > 0 ? event.keyCode : 0)).toUpperCase();
-          const display = [...mods, keyName].map(m => m.charAt(0).toUpperCase() + m.slice(1)).join(' + ');
-          
-          setRecordedKeys({ keyCode: event.keyCode, modifiers: mods, display });
-          setIsRecording(false);
-        }
-      });
+        setDetectedButton({ id: buttonId, name: buttonName });
+        setIsDetecting(false);
+        setShowConfig(true);
+      }
 
-      return () => {
-        removeListener();
-        if (offBarSettings) offBarSettings();
-      };
-    }
+      if (isRecording && event.type === 'key-down') {
+        const mods = [];
+        if (event.flags & MODIFIERS_RAW.COMMAND) mods.push('win');
+        if (event.flags & MODIFIERS_RAW.SHIFT) mods.push('shift');
+        if (event.flags & MODIFIERS_RAW.ALT) mods.push('alt');
+        if (event.flags & MODIFIERS_RAW.CONTROL) mods.push('ctrl');
+
+        const keyName =
+          KEY_NAMES[event.keyCode] ||
+          (event.keyCode >= 65 && event.keyCode <= 90 ? String.fromCharCode(event.keyCode) : `VK${event.keyCode}`);
+        const display = [...mods, keyName].map((m) => m.charAt(0).toUpperCase() + m.slice(1)).join(' + ');
+
+        setRecordedKeys({ keyCode: event.keyCode, modifiers: mods, display });
+        setIsRecording(false);
+      }
+    });
+
+    return () => {
+      removeListener();
+    };
   }, [isDetecting, isRecording]);
 
   useEffect(() => {
