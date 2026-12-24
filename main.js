@@ -1054,6 +1054,8 @@ function showFloatingBarWindow() {
   if (!win.isVisible()) {
     win.showInactive();
   }
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.moveTop();
   const fb = loadConfig().floatingBar || {};
   if (!fb.alwaysVisible) {
     startBarAutoHideCheck();
@@ -1140,6 +1142,8 @@ function showTendederoWindow({ autoHideMs = 0 } = {}) {
   if (!win.isVisible()) {
     win.showInactive();
   }
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.moveTop();
   if (autoHideMs > 0) {
     tendederoAutoHideTimer = setTimeout(() => {
       tendederoAutoHideTimer = null;
@@ -1741,6 +1745,146 @@ function emitCountdown() {
   }
 }
 
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function showReminderWindow(reminder) {
+  try {
+    const timeText = escapeHtml(reminder?.time || '');
+    const bodyText = escapeHtml(reminder?.text || 'Recordatorio de MOUSE FIX');
+    const win = new BrowserWindow({
+      width: 420,
+      height: 220,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      center: true,
+      show: false,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+      },
+    });
+
+    const html = `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+    overflow: hidden;
+  }
+  .card {
+    width: 100%; height: 100%;
+    background: rgba(18, 22, 31, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    padding: 22px 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    color: #f3f6fc;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    -webkit-app-region: drag;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #93c5fd;
+    letter-spacing: 0.02em;
+  }
+  .time {
+    font-size: 13px;
+    font-weight: 600;
+    color: #cbd5e1;
+    background: rgba(255, 255, 255, 0.08);
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+  .body {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: #ffffff;
+    word-break: break-word;
+    margin: 12px 0;
+  }
+  .footer {
+    display: flex;
+    justify-content: flex-end;
+    -webkit-app-region: no-drag;
+  }
+  button {
+    background: #3b82f6;
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    padding: 9px 20px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+  button:hover { background: #2563eb; }
+  button:active { background: #1d4ed8; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div class="badge">⏰ Recordatorio</div>
+      <div class="time">${timeText}</div>
+    </div>
+    <div class="body">${bodyText}</div>
+    <div class="footer">
+      <button id="okBtn" autofocus>Aceptar</button>
+    </div>
+  </div>
+  <script>
+    const closeWin = () => window.close();
+    document.getElementById('okBtn').addEventListener('click', closeWin);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === 'Escape') closeWin();
+    });
+  </script>
+</body>
+</html>`;
+
+    win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    win.once('ready-to-show', () => {
+      if (win.isDestroyed()) return;
+      win.setAlwaysOnTop(true, 'screen-saver');
+      win.show();
+      win.moveTop();
+      win.focus();
+    });
+  } catch {}
+}
+
 function startReminderLoop() {
   if (reminderLoopTimer) clearInterval(reminderLoopTimer);
   reminderLoopTimer = setInterval(() => {
@@ -1753,6 +1897,7 @@ function startReminderLoop() {
     const updated = list.map((r) => {
       if (shouldTriggerReminder(r, now)) {
         changed = true;
+        showReminderWindow(r);
         try {
           if (Notification.isSupported()) {
             new Notification({
