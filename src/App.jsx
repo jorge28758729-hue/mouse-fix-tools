@@ -185,8 +185,25 @@ const App = () => {
       }
     });
 
+    const handleWindowMouseDown = (e) => {
+      if (!isDetecting) return;
+      // Map browser mouse button (1 = middle, 3 = back/X1, 4 = forward/X2) to native IDs
+      const map = { 1: 2, 3: 3, 4: 4 };
+      const nativeBtn = map[e.button];
+      if (nativeBtn === undefined) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const mouseNames = { 2: 'Botón Central (Rueda)', 3: 'Botón Lateral 1 (Atrás)', 4: 'Botón Lateral 2 (Adelante)' };
+      setDetectedButton({ id: `mouse-${nativeBtn}`, name: mouseNames[nativeBtn] || `Botón ${nativeBtn}` });
+      setIsDetecting(false);
+      setShowConfig(true);
+    };
+
+    window.addEventListener('mousedown', handleWindowMouseDown, true);
+
     return () => {
       removeListener();
+      window.removeEventListener('mousedown', handleWindowMouseDown, true);
     };
   }, [isDetecting, isRecording]);
 
