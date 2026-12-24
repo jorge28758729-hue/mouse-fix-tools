@@ -26,6 +26,7 @@ let windowsPollTimer = null;
 let openWindowsCache = [];
 let floatingBarHideTimer = null;
 let winTriggerHoldTimer = null;
+let tendederoAutoHideTimer = null;
 const iconCache = new Map();
 
 async function getCachedFileIcon(filePath) {
@@ -112,6 +113,8 @@ function loadConfig(forceReload = false) {
       clickAnimation: 'fireworks',
       opacity: 0.82,
       accentColor: '#22d3ee',
+      showMetrics: true,
+      metrics: { net: true, cpu: true, ram: true, battery: true },
       favorites: [],
     },
   };
@@ -121,7 +124,11 @@ function loadConfig(forceReload = false) {
       const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
       cachedConfig = { ...defaults, ...parsed };
       cachedConfig.wallpaper = sanitizeWallpaperConfig(parsed.wallpaper);
-      cachedConfig.floatingBar = { ...defaults.floatingBar, ...(parsed.floatingBar || {}) };
+      cachedConfig.floatingBar = {
+        ...defaults.floatingBar,
+        ...(parsed.floatingBar || {}),
+        metrics: { ...defaults.floatingBar.metrics, ...(parsed.floatingBar?.metrics || {}) },
+      };
       return cachedConfig;
     }
   } catch (e) {
@@ -186,6 +193,13 @@ function updateBarSettings(settings) {
   }
   saveConfig(patch);
   const updated = loadConfig();
+  if (typeof patch.showMenuBarMonitor === 'boolean') {
+    const nextFb = { ...(updated.floatingBar || {}), showMetrics: patch.showMenuBarMonitor };
+    saveConfig({ floatingBar: nextFb });
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+      floatingBarWindow.webContents.send('floating-bar-config', nextFb);
+    }
+  }
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('bar-settings-updated', {
       showMenuBarMonitor: updated.showMenuBarMonitor !== false,
@@ -659,10 +673,19 @@ function togglePopover({ tab = 'cpu' } = {}) {
   const cursor = screen.getCursorScreenPoint();
   const targetDisplay = screen.getDisplayNearestPoint(cursor);
   const wa = targetDisplay.workArea;
+  const pos = (loadConfig().floatingBar || {}).position || 'top';
 
-  // Position near bottom-right above Windows taskbar
-  const winX = Math.max(wa.x + 8, wa.x + wa.width - winWidth - 12);
-  const winY = Math.max(wa.y + 8, wa.y + wa.height - winHeight - 12);
+  let winX = Math.round(wa.x + (wa.width - winWidth) / 2);
+  let winY = wa.y + 92;
+  if (pos === 'bottom') {
+    winY = Math.max(wa.y + 8, wa.y + wa.height - winHeight - 92);
+  } else if (pos === 'left') {
+    winX = wa.x + 100;
+    winY = Math.round(wa.y + (wa.height - winHeight) / 2);
+  } else if (pos === 'right') {
+    winX = Math.max(wa.x + 8, wa.x + wa.width - winWidth - 100);
+    winY = Math.round(wa.y + (wa.height - winHeight) / 2);
+  }
 
   activePopoverTab = validTab;
   win.setPosition(winX, winY, false);
@@ -976,12 +999,24 @@ function createTendederoWindow() {
   return tendederoWindow;
 }
 
-function showTendederoWindow() {
+function showTendederoWindow({ autoHideMs = 0 } = {}) {
+  if (tendederoAutoHideTimer) {
+    clearTimeout(tendederoAutoHideTimer);
+    tendederoAutoHideTimer = null;
+  }
   const win = createTendederoWindow();
   positionTendederoWindow();
   win.webContents.send('tendedero-updated', tendederoStore.listCaptures());
   if (!win.isVisible()) {
     win.showInactive();
+  }
+  if (autoHideMs > 0) {
+    tendederoAutoHideTimer = setTimeout(() => {
+      tendederoAutoHideTimer = null;
+      if (tendederoWindow && !tendederoWindow.isDestroyed() && tendederoWindow.isVisible()) {
+        tendederoWindow.hide();
+      }
+    }, autoHideMs);
   }
 }
 
@@ -1010,7 +1045,7 @@ function startTendederoWatcher() {
       if (img && !img.isEmpty()) {
         const res = tendederoStore.addImageBuffer(img.toPNG());
         if (res.added) {
-          showTendederoWindow();
+          showTendederoWindow({ autoHideMs: 5000 });
           emitTendederoUpdate();
           return;
         }
@@ -1019,7 +1054,7 @@ function startTendederoWatcher() {
       if (txt && txt.trim()) {
         const resTxt = tendederoStore.addText(txt);
         if (resTxt.added) {
-          showTendederoWindow();
+          showTendederoWindow({ autoHideMs: 5000 });
           emitTendederoUpdate();
         }
       }
@@ -1298,6 +1333,10 @@ ipcMain.handle('tendedero-clear-all', () => {
 });
 
 ipcMain.on('tendedero-hide', () => {
+  if (tendederoAutoHideTimer) {
+    clearTimeout(tendederoAutoHideTimer);
+    tendederoAutoHideTimer = null;
+  }
   if (tendederoWindow && !tendederoWindow.isDestroyed()) {
     tendederoWindow.hide();
   }
@@ -1369,10 +1408,14 @@ ipcMain.on('floating-bar-focus-window', (event, hwnd) => {
 });
 
 ipcMain.on('floating-bar-toggle-tendedero', () => {
+  if (tendederoAutoHideTimer) {
+    clearTimeout(tendederoAutoHideTimer);
+    tendederoAutoHideTimer = null;
+  }
   if (tendederoWindow && !tendederoWindow.isDestroyed() && tendederoWindow.isVisible()) {
     tendederoWindow.hide();
   } else {
-    showTendederoWindow();
+    showTendederoWindow({ autoHideMs: 0 });
   }
 });
 

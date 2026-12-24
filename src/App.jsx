@@ -447,14 +447,14 @@ const App = () => {
                   <Activity size={20} className="text-cyan-400" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold tracking-tight">Monitor de Sistema (System Tray)</h3>
-                  <p className="text-[11px] text-white/45">Red (Up/Down), CPU, Memoria y Batería desde la bandeja del sistema de Windows.</p>
+                  <h3 className="text-sm font-bold tracking-tight">Monitor de Sistema (en Barra Flotante)</h3>
+                  <p className="text-[11px] text-white/45">Elige si mostrar los recursos del sistema en la barra flotante y cuáles ver.</p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
                 <div className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-xl">
-                  <span className="text-[9px] font-black uppercase text-white/50 tracking-widest">System Tray</span>
+                  <span className="text-[9px] font-black uppercase text-white/50 tracking-widest">Recursos en Barra</span>
                   <button
                     onClick={() => handleToggleMenuBarMonitor(!showMenuBarMonitor)}
                     className={`w-8 h-4 rounded-full transition-colors relative ${showMenuBarMonitor ? 'bg-cyan-500' : 'bg-white/10'}`}
@@ -476,31 +476,51 @@ const App = () => {
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-4 pt-2 border-t border-white/5">
-              <div className="flex items-center gap-2 text-xs text-white/65">
-                <BatteryCharging size={14} className="text-emerald-400" />
-                <span className="font-semibold">Monitor de Batería (% · Carga)</span>
-              </div>
+            {showMenuBarMonitor && (
+              <div className="flex items-center justify-between gap-4 pt-2 border-t border-white/5">
+                <div className="flex items-center gap-2 text-xs text-white/65">
+                  <BatteryCharging size={14} className="text-emerald-400" />
+                  <span className="font-semibold">Recursos visibles en la barra</span>
+                </div>
 
-              <div className="flex items-center gap-1 p-1 bg-white/5 border border-white/10 rounded-xl">
-                {[
-                  { id: 'off', label: 'Oculta' },
-                  { id: 'menubar', label: 'System Tray' },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    onClick={() => handleChangeBatteryMode(opt.id)}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${
-                      batteryMode === opt.id
-                        ? 'bg-emerald-500 text-black shadow-sm'
-                        : 'text-white/55 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                <div className="flex items-center gap-1.5">
+                  {[
+                    { id: 'net', label: 'Red ↓/↑' },
+                    { id: 'cpu', label: 'CPU %' },
+                    { id: 'ram', label: 'RAM %' },
+                    { id: 'battery', label: 'Batería %' },
+                  ].map((res) => {
+                    const active = floatingBar?.metrics?.[res.id] !== false;
+                    return (
+                      <button
+                        key={res.id}
+                        onClick={async () => {
+                          const nextMetrics = {
+                            net: true,
+                            cpu: true,
+                            ram: true,
+                            battery: true,
+                            ...(floatingBar?.metrics || {}),
+                            [res.id]: !active,
+                          };
+                          const nextFb = { ...floatingBar, metrics: nextMetrics };
+                          setFloatingBar(nextFb);
+                          const resp = await window.electronAPI?.setFloatingBarConfig?.(nextFb);
+                          if (resp?.config) setFloatingBar(resp.config);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all border ${
+                          active
+                            ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                            : 'bg-white/5 border-white/10 text-white/45 hover:text-white'
+                        }`}
+                      >
+                        {res.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </section>
 

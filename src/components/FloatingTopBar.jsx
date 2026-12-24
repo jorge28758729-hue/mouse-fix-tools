@@ -130,6 +130,8 @@ export default function FloatingTopBar() {
     clickAnimation: 'fireworks',
     opacity: 0.82,
     accentColor: '#22d3ee',
+    showMetrics: true,
+    metrics: { net: true, cpu: true, ram: true, battery: true },
     favorites: [],
   });
   const [openWindows, setOpenWindows] = useState([]);
@@ -448,47 +450,53 @@ export default function FloatingTopBar() {
           </motion.button>
 
           {/* System Metrics */}
-          {metrics && (
+          {metrics && config.showMetrics !== false && (
             <>
               <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
               <div className={`flex items-center gap-1.5 shrink-0 ${isVertical ? 'flex-col' : 'flex-row'}`}>
-                <motion.button
-                  whileHover={hoverAnim}
-                  animate={getClickAnimate('m-net')}
-                  onMouseEnter={(e) => showLabel(e, 'Monitor de Red')}
-                  onMouseLeave={() => setHoveredLabel(null)}
-                  onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
-                  className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-sky-300 tabular-nums cursor-pointer"
-                >
-                  <Wifi size={12} />
-                  <span>↓{formatShortBps(metrics.downBps)}</span>
-                </motion.button>
+                {config.metrics?.net !== false && (
+                  <motion.button
+                    whileHover={hoverAnim}
+                    animate={getClickAnimate('m-net')}
+                    onMouseEnter={(e) => showLabel(e, 'Monitor de Red')}
+                    onMouseLeave={() => setHoveredLabel(null)}
+                    onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
+                    className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-sky-300 tabular-nums cursor-pointer"
+                  >
+                    <Wifi size={12} />
+                    <span>↓{formatShortBps(metrics.downBps)}</span>
+                  </motion.button>
+                )}
 
-                <motion.button
-                  whileHover={hoverAnim}
-                  animate={getClickAnimate('m-cpu')}
-                  onMouseEnter={(e) => showLabel(e, 'Monitor de CPU')}
-                  onMouseLeave={() => setHoveredLabel(null)}
-                  onClick={(e) => triggerClickAnim('m-cpu', e, () => window.electronAPI?.openMonitorPopover?.('cpu'))}
-                  className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-cyan-300 tabular-nums cursor-pointer"
-                >
-                  <Cpu size={12} />
-                  <span>{Math.round(metrics.cpuPct || 0)}%</span>
-                </motion.button>
+                {config.metrics?.cpu !== false && (
+                  <motion.button
+                    whileHover={hoverAnim}
+                    animate={getClickAnimate('m-cpu')}
+                    onMouseEnter={(e) => showLabel(e, 'Monitor de CPU')}
+                    onMouseLeave={() => setHoveredLabel(null)}
+                    onClick={(e) => triggerClickAnim('m-cpu', e, () => window.electronAPI?.openMonitorPopover?.('cpu'))}
+                    className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-cyan-300 tabular-nums cursor-pointer"
+                  >
+                    <Cpu size={12} />
+                    <span>{Math.round(metrics.cpuPct || 0)}%</span>
+                  </motion.button>
+                )}
 
-                <motion.button
-                  whileHover={hoverAnim}
-                  animate={getClickAnimate('m-ram')}
-                  onMouseEnter={(e) => showLabel(e, 'Monitor de Memoria RAM')}
-                  onMouseLeave={() => setHoveredLabel(null)}
-                  onClick={(e) => triggerClickAnim('m-ram', e, () => window.electronAPI?.openMonitorPopover?.('ram'))}
-                  className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-purple-300 tabular-nums cursor-pointer"
-                >
-                  <HardDrive size={12} />
-                  <span>{Math.round(metrics.ramPct || 0)}%</span>
-                </motion.button>
+                {config.metrics?.ram !== false && (
+                  <motion.button
+                    whileHover={hoverAnim}
+                    animate={getClickAnimate('m-ram')}
+                    onMouseEnter={(e) => showLabel(e, 'Monitor de Memoria RAM')}
+                    onMouseLeave={() => setHoveredLabel(null)}
+                    onClick={(e) => triggerClickAnim('m-ram', e, () => window.electronAPI?.openMonitorPopover?.('ram'))}
+                    className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-purple-300 tabular-nums cursor-pointer"
+                  >
+                    <HardDrive size={12} />
+                    <span>{Math.round(metrics.ramPct || 0)}%</span>
+                  </motion.button>
+                )}
 
-                {typeof metrics.batteryPct === 'number' && (
+                {config.metrics?.battery !== false && typeof metrics.batteryPct === 'number' && (
                   <motion.button
                     whileHover={hoverAnim}
                     animate={getClickAnimate('m-bat')}
