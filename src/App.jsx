@@ -728,7 +728,7 @@ const App = () => {
                       {filteredApps.map(app => (
                         <button
                           key={app.path}
-                          onClick={() => assignAction({ type: 'open-app', name: `Abrir ${app.name}`, value: app.name })}
+                          onClick={() => assignAction({ type: 'open-app', name: `Abrir ${app.name}`, value: app.path })}
                           className="p-3 text-left rounded-xl bg-white/2 hover:bg-white/10 border border-white/2 text-[9px] font-black transition-all truncate uppercase"
                         >
                           {app.name}

@@ -115,6 +115,8 @@ function loadConfig(forceReload = false) {
       accentColor: '#22d3ee',
       showMetrics: true,
       metrics: { net: true, cpu: true, ram: true, battery: true },
+      showClock: true,
+      clockStyle: 'modern-digital',
       favorites: [],
     },
   };

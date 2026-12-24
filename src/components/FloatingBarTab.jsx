@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Plus, Trash2, LayoutTemplate, Monitor, Camera } from 'lucide-react';
+import { Sparkles, Plus, Trash2, LayoutTemplate, Monitor, Camera, Clock } from 'lucide-react';
+import { CLOCK_STYLES } from './ClockWidget';
 
 const POSITIONS = [
   { id: 'top', label: 'Arriba' },
@@ -266,6 +267,42 @@ export default function FloatingBarTab({ config, onUpdate }) {
             className="flex-1 accent-cyan-400"
           />
         </div>
+      </div>
+
+      {/* Reloj y Fecha */}
+      <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-bold">
+            <Clock size={16} className="text-cyan-400" />
+            Reloj y Fecha en la Barra
+          </div>
+          <button
+            onClick={() => onUpdate({ showClock: config?.showClock === false })}
+            className={`px-3 py-1 rounded-lg text-xs font-bold ${
+              config?.showClock !== false ? 'bg-cyan-500 text-black' : 'bg-white/10 text-white/50'
+            }`}
+          >
+            {config?.showClock !== false ? 'Visible' : 'Oculto'}
+          </button>
+        </div>
+
+        {config?.showClock !== false && (
+          <div className="grid grid-cols-4 gap-2 pt-2 border-t border-white/5">
+            {CLOCK_STYLES.map((st) => (
+              <button
+                key={st.id}
+                onClick={() => onUpdate({ clockStyle: st.id })}
+                className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border transition-all ${
+                  (config?.clockStyle || 'modern-digital') === st.id
+                    ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                    : 'bg-white/5 border-white/10 text-white/55 hover:bg-white/10'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Aplicaciones Favoritas */}

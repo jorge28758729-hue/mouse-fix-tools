@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow } from 'lucide-react';
+import ClockWidget from './ClockWidget';
 
 const HOVER_VARIANTS = {
   none: {},
@@ -132,6 +133,8 @@ export default function FloatingTopBar() {
     accentColor: '#22d3ee',
     showMetrics: true,
     metrics: { net: true, cpu: true, ram: true, battery: true },
+    showClock: true,
+    clockStyle: 'modern-digital',
     favorites: [],
   });
   const [openWindows, setOpenWindows] = useState([]);
@@ -510,6 +513,18 @@ export default function FloatingTopBar() {
                   </motion.button>
                 )}
               </div>
+            </>
+          )}
+
+          {/* Optional Clock & Date */}
+          {config.showClock !== false && (
+            <>
+              <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
+              <ClockWidget
+                styleId={config.clockStyle || 'modern-digital'}
+                accentColor={config.accentColor || '#22d3ee'}
+                isVertical={isVertical}
+              />
             </>
           )}
         </div>
