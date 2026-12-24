@@ -85,7 +85,7 @@ function AnalogFace({ now, minimal, accent }) {
   );
 }
 
-export default function ClockWidget({ styleId = 'modern-digital', accentColor = '#22d3ee', isVertical = false }) {
+export default function ClockWidget({ styleId = 'modern-digital', accentColor = '#22d3ee', isVertical = false, weather = null, onClick }) {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -103,19 +103,22 @@ export default function ClockWidget({ styleId = 'modern-digital', accentColor = 
 
   if (styleId === 'analog-classic' || styleId === 'analog-minimal') {
     return (
-      <div className={`flex items-center gap-2 px-2 h-10 rounded-xl bg-white/5 border border-white/10 shrink-0 ${isVertical ? 'flex-col h-auto py-1.5' : ''}`}>
+      <button
+        onClick={onClick}
+        className={`flex items-center gap-2 px-2 h-10 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 shrink-0 cursor-pointer transition-colors ${isVertical ? 'flex-col h-auto py-1.5' : ''}`}
+      >
         <AnalogFace now={now} minimal={styleId === 'analog-minimal'} accent={accentColor} />
-        <div className="flex flex-col leading-tight">
+        <div className="flex flex-col leading-tight text-left">
           <span className="text-[11px] font-bold text-white tabular-nums">{hh}:{mm}</span>
           <span className="text-[9px] text-white/55 font-semibold">{dateStr}</span>
         </div>
-      </div>
+      </button>
     );
   }
 
   if (styleId === 'flip-retro') {
     return (
-      <div className="flex items-center gap-1.5 px-2 h-10 rounded-xl bg-black/40 border border-white/15 shrink-0">
+      <button onClick={onClick} className="flex items-center gap-1.5 px-2 h-10 rounded-xl bg-black/40 hover:bg-black/55 border border-white/15 shrink-0 cursor-pointer transition-colors">
         <div className="relative px-1.5 py-0.5 rounded bg-zinc-900 border border-white/15 text-xs font-black text-white tabular-nums">
           {hh}
           <div className="absolute inset-x-0 top-1/2 h-px bg-black/60" />
@@ -126,28 +129,29 @@ export default function ClockWidget({ styleId = 'modern-digital', accentColor = 
           <div className="absolute inset-x-0 top-1/2 h-px bg-black/60" />
         </div>
         {!isVertical && <span className="text-[9px] text-amber-300/80 font-bold ml-1">{dateStr}</span>}
-      </div>
+      </button>
     );
   }
 
   if (styleId === 'neon-cyber') {
     return (
-      <div
+      <button
+        onClick={onClick}
         style={{ boxShadow: `0 0 12px ${accentColor}33`, borderColor: `${accentColor}66` }}
-        className="flex flex-col justify-center px-2.5 h-10 rounded-xl bg-slate-950/80 border shrink-0 leading-tight"
+        className="flex flex-col justify-center px-2.5 h-10 rounded-xl bg-slate-950/80 hover:bg-slate-900/90 border shrink-0 leading-tight text-left cursor-pointer transition-colors"
       >
         <div className="font-mono text-xs font-black tracking-wider tabular-nums" style={{ color: accentColor, textShadow: `0 0 8px ${accentColor}` }}>
           {hh}:{mm}<span className="opacity-70 text-[10px]">:{ss}</span>
         </div>
         <div className="font-mono text-[9px] text-fuchsia-300/80 uppercase tracking-widest">{dateStr}</div>
-      </div>
+      </button>
     );
   }
 
   if (styleId === 'binary-geek') {
     const digits = [Math.floor(now.getHours() / 10), now.getHours() % 10, Math.floor(now.getMinutes() / 10), now.getMinutes() % 10];
     return (
-      <div className="flex items-center gap-2 px-2.5 h-10 rounded-xl bg-white/5 border border-white/10 shrink-0">
+      <button onClick={onClick} className="flex items-center gap-2 px-2.5 h-10 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 shrink-0 cursor-pointer transition-colors">
         <div className="flex gap-1">
           {digits.map((d, idx) => (
             <div key={idx} className="flex flex-col gap-0.5">
@@ -161,49 +165,54 @@ export default function ClockWidget({ styleId = 'modern-digital', accentColor = 
             </div>
           ))}
         </div>
-        <div className="flex flex-col leading-tight">
+        <div className="flex flex-col leading-tight text-left">
           <span className="text-[10px] font-mono font-bold text-white tabular-nums">{hh}:{mm}</span>
           <span className="text-[8px] text-white/50">{dateStr}</span>
         </div>
-      </div>
+      </button>
     );
   }
 
   if (styleId === 'emoji-fun') {
     const h = now.getHours();
-    const icon = h >= 6 && h < 12 ? '☀️' : h >= 12 && h < 19 ? '🌤️' : h >= 19 && h < 22 ? '🌆' : '🌙';
+    const fallbackIcon = h >= 6 && h < 12 ? '☀️' : h >= 12 && h < 19 ? '🌤️' : h >= 19 && h < 22 ? '🌆' : '🌙';
+    const weatherEmoji = weather?.current?.emoji || fallbackIcon;
+    const tempText = typeof weather?.current?.temp === 'number' ? ` · ${weather.current.temp}°` : '';
     return (
-      <div className="flex items-center gap-1.5 px-2.5 h-10 rounded-xl bg-gradient-to-r from-indigo-500/20 via-purple-500/20 to-pink-500/20 border border-white/15 shrink-0">
-        <motion.span animate={{ rotate: [0, 10, -10, 0] }} transition={{ duration: 3, repeat: Infinity }} className="text-sm">
-          {icon}
+      <button
+        onClick={onClick}
+        className="flex items-center gap-1.5 px-2.5 h-10 rounded-xl bg-gradient-to-r from-indigo-500/20 via-purple-500/20 to-pink-500/20 hover:from-indigo-500/35 hover:to-pink-500/35 border border-white/15 shrink-0 cursor-pointer transition-all"
+      >
+        <motion.span animate={{ scale: [1, 1.12, 1] }} transition={{ duration: 2.8, repeat: Infinity }} className="text-base leading-none">
+          {weatherEmoji}
         </motion.span>
-        <div className="flex flex-col leading-tight">
+        <div className="flex flex-col leading-tight text-left">
           <span className="text-xs font-extrabold bg-gradient-to-r from-cyan-300 to-pink-300 bg-clip-text text-transparent tabular-nums">
-            {hh}:{mm}
+            {hh}:{mm}{tempText}
           </span>
-          <span className="text-[9px] text-white/65 font-semibold">{dateStr}</span>
+          <span className="text-[9px] text-white/70 font-semibold">{dateStr}</span>
         </div>
-      </div>
+      </button>
     );
   }
 
   if (styleId === 'compact-macos') {
     return (
-      <div className="flex items-center gap-1.5 px-2.5 h-10 rounded-xl bg-white/5 border border-white/10 shrink-0 text-[11px] font-semibold text-white/90 tabular-nums whitespace-nowrap">
+      <button onClick={onClick} className="flex items-center gap-1.5 px-2.5 h-10 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 shrink-0 text-[11px] font-semibold text-white/90 tabular-nums whitespace-nowrap cursor-pointer transition-colors">
         <span className="text-white/65">{dateStr}</span>
         <span>{hh}:{mm}</span>
-      </div>
+      </button>
     );
   }
 
   // modern-digital (default)
   return (
-    <div className="flex flex-col justify-center px-2.5 h-10 rounded-xl bg-white/5 border border-white/10 shrink-0 leading-tight">
+    <button onClick={onClick} className="flex flex-col justify-center px-2.5 h-10 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 shrink-0 leading-tight text-left cursor-pointer transition-colors">
       <div className="text-xs font-black text-white tabular-nums tracking-tight">
         {hh}<span style={{ color: accentColor }} className="animate-pulse">:</span>{mm}
         <span className="text-[9px] text-white/45 ml-0.5">{ss}</span>
       </div>
       <div className="text-[9px] font-semibold text-white/55">{dateStr}</div>
-    </div>
+    </button>
   );
 }

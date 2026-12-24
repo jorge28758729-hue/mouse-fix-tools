@@ -5,6 +5,7 @@ const fs = require('fs');
 const { getTopProcesses, killProcessSafe, formatBytesPerSec } = require('./lib/process-manager');
 const { createMetricsCollector } = require('./lib/windows-metrics');
 const { createTendederoStore } = require('./lib/tendedero-manager');
+const { createWeatherService } = require('./lib/weather-service');
 const {
   isValidVideoFile,
   sanitizeWallpaperConfig,
@@ -18,6 +19,7 @@ let popoverWindow = null;
 let wallpaperWindow = null;
 let tendederoWindow = null;
 let floatingBarWindow = null;
+let weatherWindow = null;
 let nativeHelper = null;
 let nativeStdoutBuffer = '';
 let metricsTimer = null;
@@ -43,6 +45,7 @@ async function getCachedFileIcon(filePath) {
   }
 }
 const tendederoStore = createTendederoStore(path.join(app.getPath('userData'), 'tendedero-captures'));
+const weatherService = createWeatherService();
 let wallpaperStatus = { status: 'stopped', reason: 'manual', message: '' };
 const wallpapersDir = path.join(app.getPath('userData'), 'wallpapers');
 let cachedConfig = null;
@@ -1430,4 +1433,80 @@ ipcMain.on('floating-bar-toggle-tendedero', () => {
 
 ipcMain.on('floating-bar-open-popover', (event, tab) => {
   togglePopover({ tab: tab || 'cpu' });
+});
+
+// ─── 10-Day Weather Popover ───────────────────────────────────────────────────
+function createWeatherWindow() {
+  if (weatherWindow && !weatherWindow.isDestroyed()) return weatherWindow;
+
+  weatherWindow = new BrowserWindow({
+    width: 360,
+    height: 480,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: false,
+    },
+  });
+
+  weatherWindow.setAlwaysOnTop(true, 'pop-up-menu');
+  if (!app.isPackaged) {
+    weatherWindow.loadURL('http://127.0.0.1:5173/#/weather');
+  } else {
+    weatherWindow.loadFile(path.join(__dirname, 'dist', 'index.html'), { hash: '/weather' });
+  }
+
+  weatherWindow.on('blur', () => {
+    if (weatherWindow && !weatherWindow.isDestroyed() && weatherWindow.isVisible()) {
+      weatherWindow.hide();
+    }
+  });
+  weatherWindow.on('closed', () => {
+    weatherWindow = null;
+  });
+  return weatherWindow;
+}
+
+ipcMain.handle('weather-get', async (event, force = false) => {
+  const data = await weatherService.getWeather(Boolean(force));
+  if (data && floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+    floatingBarWindow.webContents.send('weather-update', data);
+  }
+  return data;
+});
+
+ipcMain.on('weather-open-popover', async () => {
+  const win = createWeatherWindow();
+  if (win.isVisible()) {
+    win.hide();
+    return;
+  }
+  const wa = screen.getPrimaryDisplay().workArea;
+  const [w, h] = win.getSize();
+  const pos = (loadConfig().floatingBar || {}).position || 'top';
+  let x = Math.max(wa.x + 8, wa.x + wa.width - w - 16);
+  let y = wa.y + 92;
+  if (pos === 'bottom') y = Math.max(wa.y + 8, wa.y + wa.height - h - 92);
+  else if (pos === 'left') { x = wa.x + 100; y = Math.round(wa.y + (wa.height - h) / 2); }
+  else if (pos === 'right') { x = Math.max(wa.x + 8, wa.x + wa.width - w - 100); y = Math.round(wa.y + (wa.height - h) / 2); }
+
+  win.setPosition(x, y, false);
+  const data = await weatherService.getWeather(false);
+  if (data) win.webContents.send('weather-update', data);
+  win.show();
+  win.focus();
+});
+
+ipcMain.on('weather-hide-popover', () => {
+  if (weatherWindow && !weatherWindow.isDestroyed()) {
+    weatherWindow.hide();
+  }
 });

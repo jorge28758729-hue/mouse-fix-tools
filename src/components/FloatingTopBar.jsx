@@ -140,6 +140,7 @@ export default function FloatingTopBar() {
   const [openWindows, setOpenWindows] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [tendederoCount, setTendederoCount] = useState(0);
+  const [weather, setWeather] = useState(null);
   const [clickedId, setClickedId] = useState('');
   const [hoveredLabel, setHoveredLabel] = useState(null); // { text, x, y }
   const [scrollIndicators, setScrollIndicators] = useState({ prev: false, next: false });
@@ -187,6 +188,9 @@ export default function FloatingTopBar() {
     window.electronAPI?.getSystemMetrics?.().then((res) => {
       if (res?.latest) setMetrics(res.latest);
     });
+    window.electronAPI?.getWeather?.(false).then((w) => {
+      if (w) setWeather(w);
+    });
 
     const offCfg = window.electronAPI?.onFloatingBarConfig?.((cfg) => {
       setConfig(cfg);
@@ -202,6 +206,9 @@ export default function FloatingTopBar() {
     const offTend = window.electronAPI?.onTendederoUpdated?.((caps) => {
       setTendederoCount(Array.isArray(caps) ? caps.length : 0);
     });
+    const offWeather = window.electronAPI?.onWeatherUpdate?.((w) => {
+      if (w) setWeather(w);
+    });
 
     return () => {
       window.removeEventListener('resize', syncCanvas);
@@ -210,6 +217,7 @@ export default function FloatingTopBar() {
       if (offWins) offWins();
       if (offMetrics) offMetrics();
       if (offTend) offTend();
+      if (offWeather) offWeather();
     };
   }, []);
 
@@ -349,8 +357,8 @@ export default function FloatingTopBar() {
           onScroll={updateScrollIndicators}
           onMouseMove={handleBarMouseMove}
           onMouseLeave={handleBarMouseLeave}
-          className={`no-scrollbar flex items-center gap-2 px-1 py-0.5 ${
-            isVertical ? 'flex-col overflow-y-auto max-h-[90vh]' : 'flex-row overflow-x-auto max-w-[92vw]'
+          className={`no-scrollbar flex-1 min-w-0 flex items-center gap-2 px-1 py-0.5 ${
+            isVertical ? 'flex-col overflow-y-auto max-h-[74vh]' : 'flex-row overflow-x-auto max-w-[78vw]'
           }`}
         >
           {/* Optional Windows Start Button */}
@@ -515,19 +523,31 @@ export default function FloatingTopBar() {
               </div>
             </>
           )}
-
-          {/* Optional Clock & Date */}
-          {config.showClock !== false && (
-            <>
-              <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
-              <ClockWidget
-                styleId={config.clockStyle || 'modern-digital'}
-                accentColor={config.accentColor || '#22d3ee'}
-                isVertical={isVertical}
-              />
-            </>
-          )}
         </div>
+
+        {/* Always-Visible Pinned Clock & Date (outside scroll area) */}
+        {config.showClock !== false && (
+          <div
+            onMouseEnter={(e) =>
+              showLabel(
+                e,
+                weather?.current
+                  ? `${weather.current.label} (${weather.current.temp}°C) · Clic para pronóstico 10 días`
+                  : 'Clic para pronóstico 10 días'
+              )
+            }
+            onMouseLeave={() => setHoveredLabel(null)}
+            className={`flex items-center shrink-0 ${isVertical ? 'flex-col pt-1.5 mt-1 border-t border-white/10' : 'pl-2 ml-1 border-l border-white/10'}`}
+          >
+            <ClockWidget
+              styleId={config.clockStyle || 'modern-digital'}
+              accentColor={config.accentColor || '#22d3ee'}
+              isVertical={isVertical}
+              weather={weather}
+              onClick={() => window.electronAPI?.openWeatherPopover?.()}
+            />
+          </div>
+        )}
       </motion.div>
     </div>
   );

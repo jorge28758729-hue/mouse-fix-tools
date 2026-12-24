@@ -75,4 +75,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('open-windows-update', subscription);
     return () => ipcRenderer.removeListener('open-windows-update', subscription);
   },
+  getWeather: (force) => ipcRenderer.invoke('weather-get', force),
+  openWeatherPopover: () => ipcRenderer.send('weather-open-popover'),
+  hideWeatherPopover: () => ipcRenderer.send('weather-hide-popover'),
+  onWeatherUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('weather-update', subscription);
+    return () => ipcRenderer.removeListener('weather-update', subscription);
+  },
 });
