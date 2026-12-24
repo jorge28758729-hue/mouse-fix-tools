@@ -1,0 +1,310 @@
+import React, { useEffect, useState } from 'react';
+import { Sparkles, Plus, Trash2, LayoutTemplate, Monitor, Camera } from 'lucide-react';
+
+const POSITIONS = [
+  { id: 'top', label: 'Arriba' },
+  { id: 'bottom', label: 'Abajo' },
+  { id: 'left', label: 'Izquierda' },
+  { id: 'right', label: 'Derecha' },
+];
+
+const HOVER_PRESETS = [
+  { id: 'none', label: 'Ninguna' },
+  { id: 'levitate', label: 'Levitación macOS' },
+  { id: 'shake', label: 'Temblor' },
+  { id: 'swirl', label: 'Remolino 360°' },
+  { id: 'neon', label: 'Pulso Neón' },
+  { id: 'jelly', label: 'Gelatina' },
+];
+
+const CLICK_PRESETS = [
+  { id: 'none', label: 'Ninguna' },
+  { id: 'fireworks', label: 'Fuegos Artificiales' },
+  { id: 'ripple', label: 'Onda Expansiva' },
+  { id: 'fast-swirl', label: 'Remolino Rápido' },
+  { id: 'flash-shake', label: 'Temblor + Destello' },
+  { id: 'bounce', label: 'Salto Elástico' },
+];
+
+const TRIGGER_KEYS = [
+  { id: 'ralt', label: 'Alt Derecho (AltGr)' },
+  { id: 'rctrl', label: 'Ctrl Derecho' },
+  { id: 'fn', label: 'Tecla Fn (si el teclado la expone)' },
+  { id: 'ctrl-space', label: 'Ctrl + Espacio' },
+];
+
+export default function FloatingBarTab({ config, onUpdate }) {
+  const [apps, setApps] = useState([]);
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    window.electronAPI?.listApps?.().then((res) => {
+      if (Array.isArray(res)) setApps(res);
+    });
+  }, []);
+
+  const favorites = config?.favorites || [];
+  const filteredApps = apps
+    .filter((a) => a.name.toLowerCase().includes(search.toLowerCase()))
+    .slice(0, 12);
+
+  const addFavorite = (app) => {
+    if (favorites.some((f) => f.path === app.path)) return;
+    onUpdate({ favorites: [...favorites, app] });
+  };
+
+  const removeFavorite = (path) => {
+    onUpdate({ favorites: favorites.filter((f) => f.path !== path) });
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto pr-2 space-y-5 pb-6">
+      {/* Visibilidad y Disparador */}
+      <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-cyan-500/15 border border-cyan-500/25 flex items-center justify-center">
+              <LayoutTemplate size={18} className="text-cyan-400" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold">Barra Flotante estilo macOS</h3>
+              <p className="text-xs text-white/45">Reemplaza la barra de tareas con apps favoritas, ventanas, Tendedero y recursos.</p>
+            </div>
+          </div>
+          <button
+            onClick={() => onUpdate({ enabled: !config?.enabled })}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+              config?.enabled ? 'bg-cyan-500 text-black' : 'bg-white/10 text-white/60'
+            }`}
+          >
+            {config?.enabled ? 'Activa' : 'Desactivada'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/5">
+          <div>
+            <label className="text-[10px] font-black uppercase text-white/45 tracking-widest block mb-1.5">
+              Modo de Visibilidad
+            </label>
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => onUpdate({ alwaysVisible: false })}
+                className={`flex-1 py-2 rounded-xl text-xs font-bold border ${
+                  !config?.alwaysVisible
+                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                    : 'bg-white/5 border-white/10 text-white/50'
+                }`}
+              >
+                Mantener Tecla / Borde
+              </button>
+              <button
+                onClick={() => onUpdate({ alwaysVisible: true })}
+                className={`flex-1 py-2 rounded-xl text-xs font-bold border ${
+                  config?.alwaysVisible
+                    ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                    : 'bg-white/5 border-white/10 text-white/50'
+                }`}
+              >
+                Siempre Visible
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="text-[10px] font-black uppercase text-white/45 tracking-widest block mb-1.5">
+              Tecla Disparadora
+            </label>
+            <select
+              value={config?.triggerKey || 'ralt'}
+              onChange={(e) => onUpdate({ triggerKey: e.target.value })}
+              className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
+            >
+              {TRIGGER_KEYS.map((k) => (
+                <option key={k.id} value={k.id} className="bg-[#111]">
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between pt-2 border-t border-white/5">
+          <span className="text-xs text-white/75 font-semibold">Mostrar Botón de Windows (Menú Inicio)</span>
+          <button
+            onClick={() => onUpdate({ showStartButton: !config?.showStartButton })}
+            className={`px-3 py-1 rounded-lg text-xs font-bold ${
+              config?.showStartButton !== false ? 'bg-sky-500 text-black' : 'bg-white/10 text-white/50'
+            }`}
+          >
+            {config?.showStartButton !== false ? 'Sí' : 'No'}
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-white/75 font-semibold">Aparecer al tocar el borde con el mouse</span>
+          <button
+            onClick={() => onUpdate({ edgeHover: config?.edgeHover === false })}
+            className={`px-3 py-1 rounded-lg text-xs font-bold ${
+              config?.edgeHover !== false ? 'bg-cyan-500 text-black' : 'bg-white/10 text-white/50'
+            }`}
+          >
+            {config?.edgeHover !== false ? 'Activado' : 'Desactivado'}
+          </button>
+        </div>
+      </div>
+
+      {/* Ubicación de Barra y Tendedero */}
+      <div className="grid grid-cols-2 gap-4">
+        <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-white/80">
+            <Monitor size={15} className="text-cyan-400" />
+            Ubicación de la Barra Flotante
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {POSITIONS.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => onUpdate({ position: p.id })}
+                className={`py-2 rounded-xl text-xs font-bold border transition-all ${
+                  (config?.position || 'top') === p.id
+                    ? 'bg-cyan-500 text-black border-cyan-400'
+                    : 'bg-white/5 text-white/60 border-white/10 hover:bg-white/10'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-white/80">
+            <Camera size={15} className="text-emerald-400" />
+            Ubicación del Tendedero
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {POSITIONS.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => onUpdate({ tendederoPosition: p.id })}
+                className={`py-2 rounded-xl text-xs font-bold border transition-all ${
+                  (config?.tendederoPosition || 'top') === p.id
+                    ? 'bg-emerald-500 text-black border-emerald-400'
+                    : 'bg-white/5 text-white/60 border-white/10 hover:bg-white/10'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Animaciones */}
+      <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-4">
+        <div className="flex items-center gap-2 text-sm font-bold">
+          <Sparkles size={16} className="text-purple-400" />
+          Animaciones y Transparencia
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="text-[10px] font-black uppercase text-white/45 tracking-widest block mb-1.5">
+              Al pasar el mouse (Hover)
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {HOVER_PRESETS.map((h) => (
+                <button
+                  key={h.id}
+                  onClick={() => onUpdate({ hoverAnimation: h.id })}
+                  className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border ${
+                    (config?.hoverAnimation || 'levitate') === h.id
+                      ? 'bg-purple-500/25 border-purple-400 text-purple-200'
+                      : 'bg-white/5 border-white/10 text-white/55 hover:bg-white/10'
+                  }`}
+                >
+                  {h.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="text-[10px] font-black uppercase text-white/45 tracking-widest block mb-1.5">
+              Al ejecutar función (Clic)
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {CLICK_PRESETS.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => onUpdate({ clickAnimation: c.id })}
+                  className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border ${
+                    (config?.clickAnimation || 'fireworks') === c.id
+                      ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                      : 'bg-white/5 border-white/10 text-white/55 hover:bg-white/10'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-4 pt-2 border-t border-white/5">
+          <span className="text-xs text-white/65 font-semibold shrink-0">
+            Transparencia ({Math.round((config?.opacity ?? 0.82) * 100)}%)
+          </span>
+          <input
+            type="range"
+            min="0.35"
+            max="0.98"
+            step="0.05"
+            value={config?.opacity ?? 0.82}
+            onChange={(e) => onUpdate({ opacity: parseFloat(e.target.value) })}
+            className="flex-1 accent-cyan-400"
+          />
+        </div>
+      </div>
+
+      {/* Aplicaciones Favoritas */}
+      <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-3">
+        <h4 className="text-sm font-bold">Aplicaciones Favoritas en la Barra</h4>
+        <div className="flex flex-wrap gap-2">
+          {favorites.map((fav) => (
+            <div
+              key={fav.path}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs font-semibold"
+            >
+              <span>{fav.name}</span>
+              <button onClick={() => removeFavorite(fav.path)} className="text-rose-400 hover:text-rose-300">
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ))}
+          {favorites.length === 0 && <span className="text-xs text-white/40">No hay favoritas todavía.</span>}
+        </div>
+
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Buscar aplicación instalada para agregar..."
+          className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
+        />
+        <div className="grid grid-cols-3 gap-2 max-h-36 overflow-y-auto">
+          {filteredApps.map((app) => (
+            <button
+              key={app.path}
+              onClick={() => addFavorite(app)}
+              className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-left truncate"
+            >
+              <span className="truncate">{app.name}</span>
+              <Plus size={12} className="text-cyan-400 shrink-0 ml-1" />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

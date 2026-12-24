@@ -58,4 +58,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('tendedero-updated', subscription);
     return () => ipcRenderer.removeListener('tendedero-updated', subscription);
   },
+  getFloatingBarState: () => ipcRenderer.invoke('floating-bar-get-state'),
+  setFloatingBarConfig: (partial) => ipcRenderer.invoke('floating-bar-set-config', partial),
+  openStartMenu: () => ipcRenderer.send('floating-bar-open-start'),
+  launchFavoriteApp: (appPath) => ipcRenderer.send('floating-bar-launch-app', appPath),
+  focusOpenWindow: (hwnd) => ipcRenderer.send('floating-bar-focus-window', hwnd),
+  toggleTendederoWindow: () => ipcRenderer.send('floating-bar-toggle-tendedero'),
+  openMonitorPopover: (tab) => ipcRenderer.send('floating-bar-open-popover', tab),
+  onFloatingBarConfig: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('floating-bar-config', subscription);
+    return () => ipcRenderer.removeListener('floating-bar-config', subscription);
+  },
+  onOpenWindowsUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('open-windows-update', subscription);
+    return () => ipcRenderer.removeListener('open-windows-update', subscription);
+  },
 });

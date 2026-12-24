@@ -17,8 +17,8 @@ test('createTendederoStore saves, deduplicates, sorts newest-first, and prunes >
 
     const added1 = store.addImageBuffer(imgA);
     assert.equal(added1.added, true);
+    assert.equal(added1.capture.kind, 'image');
 
-    // Duplicate buffer should be ignored
     const dup = store.addImageBuffer(imgA);
     assert.equal(dup.added, false);
 
@@ -26,13 +26,24 @@ test('createTendederoStore saves, deduplicates, sorts newest-first, and prunes >
     const added2 = store.addImageBuffer(imgB);
     assert.equal(added2.added, true);
 
-    const list = store.listCaptures();
-    assert.equal(list.length, 2);
-    // Newest first
-    assert.ok(list[0].createdAt >= list[1].createdAt);
-    assert.equal(list[0].id, added2.capture.id);
+    now += 5000;
+    const txt1 = store.addText('https://example.com/hello');
+    assert.equal(txt1.added, true);
+    assert.equal(txt1.capture.kind, 'text');
+    assert.equal(txt1.capture.text, 'https://example.com/hello');
 
-    // Advance > 24h and prune
+    // Duplicate text ignored
+    const txtDup = store.addText('https://example.com/hello');
+    assert.equal(txtDup.added, false);
+
+    // Blank text ignored
+    assert.equal(store.addText('   ').added, false);
+
+    const list = store.listCaptures();
+    assert.equal(list.length, 3);
+    assert.equal(list[0].id, txt1.capture.id);
+    assert.ok(list[0].createdAt >= list[1].createdAt);
+
     now += 24 * 60 * 60 * 1000 + 1000;
     store.pruneExpired();
     assert.equal(store.listCaptures().length, 0);
@@ -46,7 +57,7 @@ test('createTendederoStore deletes single capture and clears all', () => {
   try {
     const store = createTendederoStore(tmpDir);
     const a = store.addImageBuffer(Buffer.from('img1'));
-    const b = store.addImageBuffer(Buffer.from('img2'));
+    const b = store.addText('nota de prueba');
     assert.equal(store.listCaptures().length, 2);
 
     assert.equal(store.deleteCapture(a.capture.id), true);

@@ -6,6 +6,7 @@ import {
   Camera, Activity, AlertTriangle, Layers, BatteryCharging, Film, Hand
 } from 'lucide-react';
 import WallpaperTab from './components/WallpaperTab';
+import FloatingBarTab from './components/FloatingBarTab';
 
 function extractButtonBindings(config) {
   if (!config || typeof config !== 'object') return {};
@@ -82,6 +83,20 @@ const App = () => {
   const [showMenuBarMonitor, setShowMenuBarMonitor] = useState(true);
   const [enableTendedero, setEnableTendedero] = useState(true);
   const [batteryMode, setBatteryMode] = useState('menubar');
+  const [floatingBar, setFloatingBar] = useState({
+    enabled: true,
+    alwaysVisible: false,
+    triggerKey: 'ralt',
+    edgeHover: true,
+    position: 'top',
+    tendederoPosition: 'top',
+    showStartButton: true,
+    hoverAnimation: 'levitate',
+    clickAnimation: 'fireworks',
+    opacity: 0.82,
+    accentColor: '#22d3ee',
+    favorites: [],
+  });
   
   // Modal State
   const [showConfig, setShowConfig] = useState(false);
@@ -113,6 +128,7 @@ const App = () => {
         setShowMenuBarMonitor(res.showMenuBarMonitor !== false);
         setEnableTendedero(res.enableTendedero !== false);
         setBatteryMode(res.batteryMode || 'menubar');
+        if (res.floatingBar) setFloatingBar(res.floatingBar);
       });
 
       const offBarSettings = window.electronAPI.onBarSettingsUpdated?.((settings) => {
@@ -353,12 +369,35 @@ const App = () => {
             <Film size={14} />
             Fondo de Video
           </button>
+          <button
+            onClick={() => setActiveSection('floatingbar')}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
+              activeSection === 'floatingbar'
+                ? 'bg-cyan-600/25 text-cyan-300 border border-cyan-400/30'
+                : 'text-white/50 hover:text-white/80'
+            }`}
+          >
+            <Layers size={14} />
+            Barra Flotante
+          </button>
         </div>
       </div>
 
       {activeSection === 'wallpaper' ? (
         <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
           <WallpaperTab />
+        </main>
+      ) : activeSection === 'floatingbar' ? (
+        <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
+          <FloatingBarTab
+            config={floatingBar}
+            onUpdate={async (partial) => {
+              const next = { ...floatingBar, ...partial };
+              setFloatingBar(next);
+              const res = await window.electronAPI?.setFloatingBarConfig?.(next);
+              if (res?.config) setFloatingBar(res.config);
+            }}
+          />
         </main>
       ) : (
       <main className="flex-1 overflow-hidden flex flex-col space-y-6 relative z-10 shrink-0">

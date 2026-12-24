@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$InvertScroll
 )
 
@@ -178,6 +178,30 @@ public class NovaHandler
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
     private class RawInputForm : Form
     {
         public RawInputForm()
@@ -280,9 +304,13 @@ public class NovaHandler
                 if (msg == WM_XBUTTONDOWN) _activeButtons++; else if (_activeButtons > 0) _activeButtons--;
                 Emit("{\"type\":\"" + evType + "\",\"button\":" + btnId + ",\"x\":" + info.pt.x + ",\"y\":" + info.pt.y + ",\"flags\":" + flags + "}");
             }
-            else if (msg == WM_MOUSEMOVE && _activeButtons > 0)
+            else if (msg == WM_MOUSEMOVE)
             {
-                Emit("{\"type\":\"mouse-move\",\"x\":" + info.pt.x + ",\"y\":" + info.pt.y + ",\"flags\":" + flags + "}");
+                if (_activeButtons > 0)
+                {
+                    Emit("{\"type\":\"mouse-move\",\"x\":" + info.pt.x + ",\"y\":" + info.pt.y + ",\"flags\":" + flags + "}");
+                }
+                CheckEdgeHover(info.pt.x, info.pt.y);
             }
             else if (msg == WM_MOUSEWHEEL && _invertScroll)
             {
@@ -346,6 +374,72 @@ public class NovaHandler
         foreach (var vk in vks) list.Add(MakeKey(vk, false));
         for (int i = vks.Length - 1; i >= 0; i--) list.Add(MakeKey(vks[i], true));
         SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    private static string _lastEdge = "";
+
+    private static void CheckEdgeHover(int x, int y)
+    {
+        var bounds = Screen.PrimaryScreen.Bounds;
+        string edge = "";
+        if (y <= bounds.Top + 3) edge = "top";
+        else if (y >= bounds.Bottom - 4) edge = "bottom";
+        else if (x <= bounds.Left + 3) edge = "left";
+        else if (x >= bounds.Right - 4) edge = "right";
+
+        if (edge != _lastEdge)
+        {
+            _lastEdge = edge;
+            Emit("{\"type\":\"edge-hover\",\"edge\":\"" + edge + "\"}");
+        }
+    }
+
+    private static string EscapeJson(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", " ").Replace("\t", " ");
+    }
+
+    public static void ListOpenWindows()
+    {
+        IntPtr fg = GetForegroundWindow();
+        var sbList = new StringBuilder();
+        sbList.Append("{\"type\":\"open-windows\",\"windows\":[");
+        bool first = true;
+
+        EnumWindows((hWnd, lParam) =>
+        {
+            if (!IsWindowVisible(hWnd)) return true;
+            int len = GetWindowTextLength(hWnd);
+            if (len <= 0) return true;
+
+            var sb = new StringBuilder(len + 1);
+            GetWindowText(hWnd, sb, sb.Capacity);
+            string title = sb.ToString().Trim();
+            if (string.IsNullOrEmpty(title)) return true;
+            if (title == "Program Manager" || title == "MOUSE FIX" || title == "Tendedero — MOUSE FIX") return true;
+
+            uint pid = 0;
+            GetWindowThreadProcessId(hWnd, out pid);
+            string procName = "";
+            try { procName = Process.GetProcessById((int)pid).ProcessName; } catch { }
+            if (procName == "TextInputHost" || procName == "ShellExperienceHost") return true;
+
+            if (!first) sbList.Append(",");
+            first = false;
+            sbList.Append("{\"hwnd\":" + hWnd.ToInt64() + ",\"pid\":" + pid + ",\"proc\":\"" + EscapeJson(procName) + "\",\"title\":\"" + EscapeJson(title) + "\",\"active\":" + (hWnd == fg ? "true" : "false") + "}");
+            return true;
+        }, IntPtr.Zero);
+
+        sbList.Append("]}");
+        Emit(sbList.ToString());
+    }
+
+    public static void FocusWindow(long hwndLong)
+    {
+        IntPtr hWnd = new IntPtr(hwndLong);
+        if (IsIconic(hWnd)) ShowWindow(hWnd, 9); // SW_RESTORE
+        SetForegroundWindow(hWnd);
     }
 
     public static void AttachWallpaper(long hwndLong)
@@ -420,6 +514,15 @@ $null = $stdinJob.AddScript({
                 'ping' {
                     [Console]::WriteLine('{"type":"pong"}')
                     [Console]::Out.Flush()
+                }
+                'list-windows' {
+                    [NovaHandler]::ListOpenWindows()
+                }
+                'focus-window' {
+                    [NovaHandler]::FocusWindow([int64]$msg.hwnd)
+                }
+                'open-start-menu' {
+                    [NovaHandler]::SendShortcut(@(0x5B))
                 }
                 'set-invert-scroll' {
                     [NovaHandler]::SetInvertScroll([bool]$msg.enabled)
