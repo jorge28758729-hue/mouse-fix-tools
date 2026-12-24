@@ -32,6 +32,7 @@ let openWindowsCache = [];
 let floatingBarHideTimer = null;
 let edgeHoverShowTimer = null;
 let winTriggerHoldTimer = null;
+let barAutoHideCheckTimer = null;
 let tendederoAutoHideTimer = null;
 const iconCache = new Map();
 
@@ -991,6 +992,54 @@ function positionFloatingBarWindow() {
   floatingBarWindow.setBounds(b, false);
 }
 
+function isCursorNearBarOrEdge(fb) {
+  if (!floatingBarWindow || floatingBarWindow.isDestroyed()) return false;
+  const pt = screen.getCursorScreenPoint();
+  const b = floatingBarWindow.getBounds();
+  const pad = 16;
+  const insideBar =
+    pt.x >= b.x - pad &&
+    pt.x <= b.x + b.width + pad &&
+    pt.y >= b.y - pad &&
+    pt.y <= b.y + b.height + pad;
+  if (insideBar) return true;
+
+  const wa = screen.getPrimaryDisplay().bounds;
+  const pos = fb.position || 'top';
+  if (pos === 'top' && pt.y <= wa.y + 2) return true;
+  if (pos === 'bottom' && pt.y >= wa.y + wa.height - 2) return true;
+  if (pos === 'left' && pt.x <= wa.x + 2) return true;
+  if (pos === 'right' && pt.x >= wa.x + wa.width - 2) return true;
+  return false;
+}
+
+function startBarAutoHideCheck() {
+  if (barAutoHideCheckTimer) clearInterval(barAutoHideCheckTimer);
+  let awayCount = 0;
+  barAutoHideCheckTimer = setInterval(() => {
+    const fb = loadConfig().floatingBar || {};
+    if (fb.alwaysVisible || !floatingBarWindow || floatingBarWindow.isDestroyed() || !floatingBarWindow.isVisible()) {
+      clearInterval(barAutoHideCheckTimer);
+      barAutoHideCheckTimer = null;
+      return;
+    }
+    if (isCursorNearBarOrEdge(fb)) {
+      awayCount = 0;
+    } else {
+      awayCount++;
+      // Hide after ~450ms (3 ticks * 150ms) once cursor has left the bar & edge
+      if (awayCount >= 3) {
+        clearInterval(barAutoHideCheckTimer);
+        barAutoHideCheckTimer = null;
+        floatingBarWindow.hide();
+        if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
+          tooltipWindow.hide();
+        }
+      }
+    }
+  }, 150);
+}
+
 function showFloatingBarWindow() {
   const win = createFloatingBarWindow();
   positionFloatingBarWindow();
@@ -1000,6 +1049,10 @@ function showFloatingBarWindow() {
   }
   if (!win.isVisible()) {
     win.showInactive();
+  }
+  const fb = loadConfig().floatingBar || {};
+  if (!fb.alwaysVisible) {
+    startBarAutoHideCheck();
   }
 }
 
@@ -1475,15 +1528,28 @@ ipcMain.handle('floating-bar-set-config', async (event, partial = {}) => {
   return { config: next };
 });
 
+function hideFloatingBarIfAuto() {
+  const fb = loadConfig().floatingBar || {};
+  if (!fb.alwaysVisible && floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()) {
+    floatingBarWindow.hide();
+  }
+  if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
+    tooltipWindow.hide();
+  }
+}
+
 ipcMain.on('floating-bar-open-start', () => {
+  hideFloatingBarIfAuto();
   sendNativeCommand({ cmd: 'open-start-menu' });
 });
 
 ipcMain.on('floating-bar-launch-app', (event, appPath) => {
+  hideFloatingBarIfAuto();
   if (appPath) shell.openPath(appPath);
 });
 
 ipcMain.on('floating-bar-focus-window', (event, hwnd) => {
+  hideFloatingBarIfAuto();
   if (hwnd) sendNativeCommand({ cmd: 'focus-window', hwnd });
 });
 
