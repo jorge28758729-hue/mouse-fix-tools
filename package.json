@@ -6,8 +6,8 @@
   "main": "main.js",
   "type": "commonjs",
   "scripts": {
-    "vite:dev": "./node_modules/.bin/vite",
-    "electron:dev": "npm exec wait-on http://127.0.0.1:5173 && ./node_modules/.bin/electron .",
+    "vite:dev": "vite",
+    "electron:dev": "wait-on http://127.0.0.1:5173 && electron .",
     "dev": "concurrently \"npm run vite:dev\" \"npm run electron:dev\"",
     "test": "node --test tests/*.test.js",
     "build": "vite build",
