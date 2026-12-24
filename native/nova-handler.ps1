@@ -706,7 +706,8 @@ public class NovaHandler
                     }
                 }
             }
-            if (procName == "TextInputHost" || procName == "ShellExperienceHost") return true;
+            if (procName == "TextInputHost" || procName == "ShellExperienceHost" || procName == "ApplicationFrameHost") return true;
+            if (procName == "msedgewebview2" && title == "WhatsApp") return true;
 
             if (!first) sbList.Append(",");
             first = false;

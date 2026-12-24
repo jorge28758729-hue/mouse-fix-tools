@@ -459,7 +459,7 @@ export default function FloatingTopBar() {
                 const badge = getChromeProfileBadge(win, idx);
                 const unread = getUnreadBadge(win);
                 const isWa = isWhatsAppWindow(win);
-                const useWaFallback = isWa && (!win.icon || String(win.proc || '').toLowerCase() === 'applicationframehost');
+                const useWaFallback = isWa;
                 return (
                 <motion.button
                   key={win.hwnd}
