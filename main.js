@@ -33,6 +33,7 @@ let floatingBarHideTimer = null;
 let edgeHoverShowTimer = null;
 let winTriggerHoldTimer = null;
 let barAutoHideCheckTimer = null;
+let isTriggerKeyHeld = false;
 let tendederoAutoHideTimer = null;
 const iconCache = new Map();
 
@@ -596,6 +597,7 @@ function startNativeHelper() {
           if (fb.enabled && !fb.alwaysVisible && isFloatingBarTrigger(event, fb.triggerKey)) {
             const isWinKey = event.keyCode === 91 || event.keyCode === 92;
             if (event.type === 'key-down') {
+              isTriggerKeyHeld = true;
               if (isWinKey) {
                 if (!winTriggerHoldTimer) {
                   winTriggerHoldTimer = setTimeout(() => {
@@ -607,6 +609,7 @@ function startNativeHelper() {
                 showFloatingBarWindow();
               }
             } else {
+              isTriggerKeyHeld = false;
               if (winTriggerHoldTimer) {
                 clearTimeout(winTriggerHoldTimer);
                 winTriggerHoldTimer = null;
@@ -993,6 +996,7 @@ function positionFloatingBarWindow() {
 }
 
 function isCursorNearBarOrEdge(fb) {
+  if (isTriggerKeyHeld) return true;
   if (!floatingBarWindow || floatingBarWindow.isDestroyed()) return false;
   const pt = screen.getCursorScreenPoint();
   const b = floatingBarWindow.getBounds();
