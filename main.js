@@ -577,7 +577,17 @@ function startNativeHelper() {
         }
 
         const isModifierKey = SYSTEM_MODIFIER_KEYS.includes(event.keyCode);
-        if (buttonId !== 'copilot-button' && event.button === undefined && isModifierKey && event.type === 'key-down') {
+        const cfgNow = loadConfig();
+        const hasModifierBinding = Object.keys(cfgNow).some(
+          (k) => k === buttonId || k.startsWith(`${buttonId}:`)
+        );
+        if (
+          buttonId !== 'copilot-button' &&
+          event.button === undefined &&
+          isModifierKey &&
+          !hasModifierBinding &&
+          event.type === 'key-down'
+        ) {
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('native-event', { ...event, buttonId });
           }

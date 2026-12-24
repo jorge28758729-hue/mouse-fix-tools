@@ -54,6 +54,7 @@ public class NovaHandler
     private static bool _winHeld = false;
     private static bool _winComboUsed = false;
     private static DateTime _winDownTime = DateTime.MinValue;
+    private static readonly HashSet<uint> _pressedKeys = new HashSet<uint>();
     private static int _activeButtons = 0;
     private static DateTime _lastRawMouseTime = DateTime.MinValue;
     private static readonly object _stdoutLock = new object();
@@ -384,9 +385,19 @@ public class NovaHandler
                     _winComboUsed = true;
                 }
 
+                bool isRepeat = false;
+                if (isDown)
+                {
+                    isRepeat = !_pressedKeys.Add(info.vkCode);
+                }
+                else
+                {
+                    _pressedKeys.Remove(info.vkCode);
+                }
+
                 int flags = GetModifierFlags();
                 string evType = isDown ? "key-down" : "key-up";
-                Emit("{\"type\":\"" + evType + "\",\"keyCode\":" + info.vkCode + ",\"flags\":" + flags + ",\"isRepeat\":false}");
+                Emit("{\"type\":\"" + evType + "\",\"keyCode\":" + info.vkCode + ",\"flags\":" + flags + ",\"isRepeat\":" + (isRepeat ? "true" : "false") + "}");
             }
         }
         return CallNextHookEx(_keyHook, nCode, wParam, lParam);
@@ -496,14 +507,17 @@ public class NovaHandler
         if (fgThread != 0 && fgThread != curThread)
         {
             AttachThreadInput(curThread, fgThread, true);
-            BringWindowToTop(hWnd);
-            SetForegroundWindow(hWnd);
-            AttachThreadInput(curThread, fgThread, false);
         }
-        else
+
+        // Toggle TOPMOST -> NOTOPMOST to reliably raise window past Windows foreground lock
+        SetWindowPos(hWnd, new IntPtr(-1), 0, 0, 0, 0, 0x0043); // HWND_TOPMOST | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+        SetWindowPos(hWnd, new IntPtr(-2), 0, 0, 0, 0, 0x0043); // HWND_NOTOPMOST | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+        BringWindowToTop(hWnd);
+        SetForegroundWindow(hWnd);
+
+        if (fgThread != 0 && fgThread != curThread)
         {
-            BringWindowToTop(hWnd);
-            SetForegroundWindow(hWnd);
+            AttachThreadInput(curThread, fgThread, false);
         }
     }
 
