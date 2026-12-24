@@ -25,6 +25,7 @@ let tendederoTimer = null;
 let windowsPollTimer = null;
 let openWindowsCache = [];
 let floatingBarHideTimer = null;
+let winTriggerHoldTimer = null;
 const iconCache = new Map();
 
 async function getCachedFileIcon(filePath) {
@@ -517,8 +518,27 @@ function startNativeHelper() {
         if (event.type === 'key-down' || event.type === 'key-up') {
           const fb = loadConfig().floatingBar || {};
           if (fb.enabled && !fb.alwaysVisible && isFloatingBarTrigger(event, fb.triggerKey)) {
-            if (event.type === 'key-down') showFloatingBarWindow();
-            else if (floatingBarWindow && !floatingBarWindow.isDestroyed()) floatingBarWindow.hide();
+            const isWinKey = event.keyCode === 91 || event.keyCode === 92;
+            if (event.type === 'key-down') {
+              if (isWinKey) {
+                if (!winTriggerHoldTimer) {
+                  winTriggerHoldTimer = setTimeout(() => {
+                    winTriggerHoldTimer = null;
+                    showFloatingBarWindow();
+                  }, 240);
+                }
+              } else {
+                showFloatingBarWindow();
+              }
+            } else {
+              if (winTriggerHoldTimer) {
+                clearTimeout(winTriggerHoldTimer);
+                winTriggerHoldTimer = null;
+              }
+              if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+                floatingBarWindow.hide();
+              }
+            }
           }
         }
 

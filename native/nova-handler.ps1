@@ -53,6 +53,7 @@ public class NovaHandler
     private static volatile bool _maskWinKey = true;
     private static bool _winHeld = false;
     private static bool _winComboUsed = false;
+    private static DateTime _winDownTime = DateTime.MinValue;
     private static int _activeButtons = 0;
     private static DateTime _lastRawMouseTime = DateTime.MinValue;
     private static readonly object _stdoutLock = new object();
@@ -358,14 +359,19 @@ public class NovaHandler
                 {
                     if (isDown)
                     {
-                        if (!_winHeld) _winComboUsed = false;
+                        if (!_winHeld)
+                        {
+                            _winComboUsed = false;
+                            _winDownTime = DateTime.UtcNow;
+                        }
                         _winHeld = true;
                     }
                     else if (isUp)
                     {
-                        if (_maskWinKey && _winHeld && !_winComboUsed)
+                        double heldMs = (DateTime.UtcNow - _winDownTime).TotalMilliseconds;
+                        if (_maskWinKey && _winHeld && !_winComboUsed && heldMs >= 240)
                         {
-                            // Mask Start Menu on release (AutoHotkey/PowerToys #MenuMaskKey technique)
+                            // Held >= 240ms: mask Start Menu on release; short tap (< 240ms) opens Start Menu normally
                             INPUT[] mask = new INPUT[] { MakeKey(0xE8, false), MakeKey(0xE8, true) };
                             SendInput(2, mask, Marshal.SizeOf(typeof(INPUT)));
                         }
