@@ -9,6 +9,7 @@ import WallpaperTab from './components/WallpaperTab';
 
 function extractButtonBindings(config) {
   if (!config || typeof config !== 'object') return {};
+  if (!config || typeof config !== 'object') return {};
   const bindings = {};
   for (const [key, val] of Object.entries(config)) {
     if (val && typeof val === 'object' && val.type) {
@@ -213,16 +214,6 @@ const App = () => {
     window.electronAPI?.setBarSettings?.({ showMenuBarMonitor: enabled });
   };
 
-  const handleToggleTouchBar = (enabled) => {
-    setEnableTouchBar(enabled);
-    window.electronAPI?.setBarSettings?.({ enableTouchBar: enabled });
-    if (enabled) {
-      window.electronAPI?.checkPockStatus?.().then((res) => {
-        setPockRunning(Boolean(res?.running));
-      });
-    }
-  };
-
   const handleChangeBatteryMode = (mode) => {
     setBatteryMode(mode);
     window.electronAPI?.setBarSettings?.({ batteryMode: mode });
@@ -231,35 +222,6 @@ const App = () => {
   const handleToggleTendedero = (enabled) => {
     setEnableTendedero(enabled);
     window.electronAPI?.setBarSettings?.({ enableTendedero: enabled });
-    if (enabled) {
-      window.electronAPI?.checkTendederoStatus?.().then((res) => {
-        setTendederoRunning(Boolean(res?.running));
-      });
-    }
-  };
-
-  const handleQuitTendedero = async () => {
-    if (!window.electronAPI?.quitTendedero) return;
-    setIsQuittingTendedero(true);
-    try {
-      await window.electronAPI.quitTendedero();
-      const res = await window.electronAPI.checkTendederoStatus();
-      setTendederoRunning(Boolean(res?.running));
-    } finally {
-      setIsQuittingTendedero(false);
-    }
-  };
-
-  const handleQuitPock = async () => {
-    if (!window.electronAPI?.quitPock) return;
-    setIsQuittingPock(true);
-    try {
-      await window.electronAPI.quitPock();
-      const res = await window.electronAPI.checkPockStatus();
-      setPockRunning(Boolean(res?.running));
-    } finally {
-      setIsQuittingPock(false);
-    }
   };
 
   const removeButton = (key) => {

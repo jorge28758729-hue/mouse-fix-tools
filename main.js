@@ -793,12 +793,15 @@ ipcMain.handle('get-app-status', () => {
   const config = loadConfig();
   return {
     platform: 'win32',
+    version: app.getVersion(),
+    appName: APP_NAME,
     isTrusted: true,
     invertScroll: config.invertScroll,
     autoStart: config.autoStart,
     showMenuBarMonitor: config.showMenuBarMonitor !== false,
     enableTendedero: config.enableTendedero !== false,
     batteryMode: config.batteryMode || 'menubar',
+    config,
     buttonConfig: config,
     wallpaper: sanitizeWallpaperConfig(config.wallpaper),
     wallpaperStatus,
