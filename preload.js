@@ -48,4 +48,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('wallpaper-download-progress', subscription);
     return () => ipcRenderer.removeListener('wallpaper-download-progress', subscription);
   },
+  getTendederoCaptures: () => ipcRenderer.invoke('tendedero-get-captures'),
+  copyTendederoCapture: (id) => ipcRenderer.invoke('tendedero-copy-capture', id),
+  deleteTendederoCapture: (id) => ipcRenderer.invoke('tendedero-delete-capture', id),
+  clearTendederoCaptures: () => ipcRenderer.invoke('tendedero-clear-all'),
+  hideTendedero: () => ipcRenderer.send('tendedero-hide'),
+  onTendederoUpdated: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('tendedero-updated', subscription);
+    return () => ipcRenderer.removeListener('tendedero-updated', subscription);
+  },
 });

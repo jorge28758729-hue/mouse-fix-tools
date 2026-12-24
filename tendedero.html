@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Tendedero — MOUSE FIX</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #fff;
+      overflow: hidden;
+    }
+    .shell {
+      margin: 8px;
+      background: rgba(14, 16, 22, 0.88);
+      backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 18px;
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.55);
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      position: relative;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.65);
+      -webkit-app-region: drag;
+    }
+    .header-actions {
+      display: flex;
+      gap: 6px;
+      -webkit-app-region: no-drag;
+    }
+    .btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #e5e7eb;
+      border-radius: 8px;
+      padding: 3px 8px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.35); border-color: rgba(239, 68, 68, 0.5); }
+    .rope {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 4px 4px;
+    }
+    .rope::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 4px;
+      height: 2px;
+      background: linear-gradient(90deg, rgba(34,211,238,0.15), rgba(34,211,238,0.6), rgba(34,211,238,0.15));
+      border-radius: 2px;
+    }
+    .pin-card {
+      position: relative;
+      width: 92px;
+      height: 62px;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: #090b10;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .pin-card:hover {
+      transform: translateY(-2px) scale(1.04);
+      border-color: rgba(34, 211, 238, 0.8);
+    }
+    .pin-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .pin-del {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.72);
+      color: #fff;
+      border: none;
+      font-size: 11px;
+      line-height: 18px;
+      text-align: center;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+    .pin-card:hover .pin-del { opacity: 1; }
+    .pin-del:hover { background: #ef4444; }
+    .copied-toast {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #06b6d4;
+      color: #031318;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 4px 12px;
+      border-radius: 999px;
+      display: none;
+    }
+    .empty {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.45);
+      padding: 12px 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="header">
+      <span>Tendedero (<span id="count">0</span>) · Clic para copiar</span>
+      <div class="header-actions">
+        <button class="btn btn-danger" id="btn-clear">Limpiar</button>
+        <button class="btn" id="btn-hide">Ocultar</button>
+      </div>
+    </div>
+    <div class="rope" id="rope"></div>
+  </div>
+  <div class="copied-toast" id="toast">Copiado al portapapeles</div>
+
+  <script>
+    const ropeEl = document.getElementById('rope');
+    const countEl = document.getElementById('count');
+    const toastEl = document.getElementById('toast');
+    let toastTimer = null;
+
+    function showToast() {
+      toastEl.style.display = 'block';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, 1200);
+    }
+
+    function render(captures) {
+      const list = Array.isArray(captures) ? captures : [];
+      countEl.textContent = String(list.length);
+      ropeEl.innerHTML = '';
+
+      if (list.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'Haz una captura (Win + Shift + S) para colgarla aquí...';
+        ropeEl.appendChild(empty);
+        return;
+      }
+
+      list.slice(0, 6).forEach((cap) => {
+        const card = document.createElement('div');
+        card.className = 'pin-card';
+        card.title = 'Clic para copiar al portapapeles';
+
+        const img = document.createElement('img');
+        const normalized = cap.filePath.replace(/\\/g, '/');
+        img.src = normalized.startsWith('file://') ? normalized : `file:///${normalized}`;
+
+        const del = document.createElement('button');
+        del.className = 'pin-del';
+        del.textContent = '×';
+        del.title = 'Eliminar captura';
+        del.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          await window.electronAPI.deleteTendederoCapture(cap.id);
+        });
+
+        card.addEventListener('click', async () => {
+          await window.electronAPI.copyTendederoCapture(cap.id);
+          showToast();
+        });
+
+        card.appendChild(img);
+        card.appendChild(del);
+        ropeEl.appendChild(card);
+      });
+    }
+
+    document.getElementById('btn-clear').addEventListener('click', () => {
+      window.electronAPI.clearTendederoCaptures();
+    });
+    document.getElementById('btn-hide').addEventListener('click', () => {
+      window.electronAPI.hideTendedero();
+    });
+
+    window.electronAPI.getTendederoCaptures().then(render);
+    window.electronAPI.onTendederoUpdated(render);
+  </script>
+</body>
+</html>

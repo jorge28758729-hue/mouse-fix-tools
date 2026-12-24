@@ -172,7 +172,6 @@ const App = () => {
 
       return () => {
         removeListener();
-        window.removeEventListener('focus', refreshExternalApps);
         if (offBarSettings) offBarSettings();
       };
     }

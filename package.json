@@ -24,6 +24,7 @@
       "main.js",
       "preload.js",
       "wallpaper.html",
+      "tendedero.html",
       "mousefix.png",
       "public/**/*"
     ],

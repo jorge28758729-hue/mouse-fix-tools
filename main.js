@@ -1,9 +1,10 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage, clipboard } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const { getTopProcesses, killProcessSafe, formatBytesPerSec } = require('./lib/process-manager');
 const { createMetricsCollector } = require('./lib/windows-metrics');
+const { createTendederoStore } = require('./lib/tendedero-manager');
 const {
   isValidVideoFile,
   sanitizeWallpaperConfig,
@@ -15,10 +16,13 @@ const {
 let mainWindow = null;
 let popoverWindow = null;
 let wallpaperWindow = null;
+let tendederoWindow = null;
 let tray = null;
 let nativeHelper = null;
 let nativeStdoutBuffer = '';
 let metricsTimer = null;
+let tendederoTimer = null;
+const tendederoStore = createTendederoStore(path.join(app.getPath('userData'), 'tendedero-captures'));
 let wallpaperStatus = { status: 'stopped', reason: 'manual', message: '' };
 const wallpapersDir = path.join(app.getPath('userData'), 'wallpapers');
 let cachedConfig = null;
@@ -130,6 +134,10 @@ function refreshTrayMenu() {
     {
       label: 'Monitor de Sistema',
       click: () => togglePopover({ tab: activePopoverTab, source: 'tray' }),
+    },
+    {
+      label: 'Mostrar Tendedero',
+      click: () => showTendederoWindow(),
     },
     { type: 'separator' },
     {
@@ -258,6 +266,12 @@ function createWindow(showOnReady = false) {
       contextIsolation: true,
       webSecurity: false,
     },
+  });
+
+  mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      console.error(`[Renderer ${level}] ${message} (${sourceId}:${line})`);
+    }
   });
 
   if (!app.isPackaged) {
@@ -582,6 +596,12 @@ function createPopoverWindow() {
 
   popoverWindow.setAlwaysOnTop(true, 'pop-up-menu');
 
+  mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      console.error(`[Renderer ${level}] ${message} (${sourceId}:${line})`);
+    }
+  });
+
   if (!app.isPackaged) {
     popoverWindow.loadURL('http://127.0.0.1:5173/#/popover');
   } else {
@@ -752,13 +772,92 @@ function applyWallpaperFromConfig() {
   });
 }
 
+// ─── Tendedero (Clipboard Image Captures) ────────────────────────────────────
+function createTendederoWindow() {
+  if (tendederoWindow && !tendederoWindow.isDestroyed()) {
+    return tendederoWindow;
+  }
+
+  const primary = screen.getPrimaryDisplay().workArea;
+  const winWidth = 650;
+  const winHeight = 134;
+  const winX = Math.round(primary.x + (primary.width - winWidth) / 2);
+  const winY = primary.y + 10;
+
+  tendederoWindow = new BrowserWindow({
+    x: winX,
+    y: winY,
+    width: winWidth,
+    height: winHeight,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: false,
+    },
+  });
+
+  tendederoWindow.setAlwaysOnTop(true, 'floating');
+  tendederoWindow.loadFile(path.join(__dirname, 'tendedero.html'));
+  tendederoWindow.on('closed', () => {
+    tendederoWindow = null;
+  });
+  return tendederoWindow;
+}
+
+function showTendederoWindow() {
+  const win = createTendederoWindow();
+  win.webContents.send('tendedero-updated', tendederoStore.listCaptures());
+  if (!win.isVisible()) {
+    win.showInactive();
+  }
+}
+
+function emitTendederoUpdate() {
+  if (tendederoWindow && !tendederoWindow.isDestroyed()) {
+    tendederoWindow.webContents.send('tendedero-updated', tendederoStore.listCaptures());
+  }
+}
+
+function startTendederoWatcher() {
+  if (tendederoTimer) clearInterval(tendederoTimer);
+  // Seed initial clipboard image hash so an old clipboard image isn't popped up on launch
+  try {
+    const initial = clipboard.readImage();
+    if (initial && !initial.isEmpty()) {
+      tendederoStore.addImageBuffer(initial.toPNG());
+    }
+  } catch {}
+
+  tendederoTimer = setInterval(() => {
+    if (loadConfig().enableTendedero === false) return;
+    try {
+      const img = clipboard.readImage();
+      if (!img || img.isEmpty()) return;
+      const res = tendederoStore.addImageBuffer(img.toPNG());
+      if (res.added) {
+        showTendederoWindow();
+      }
+    } catch {}
+  }, 700);
+}
+
 // ─── App Lifecycle ────────────────────────────────────────────────────────────
 app.whenReady().then(() => {
   const hasHiddenFlag = process.argv.includes('--hidden');
   createWindow(!hasHiddenFlag);
   createPopoverWindow();
+  createTendederoWindow();
   startNativeHelper();
   startMetricsLoop();
+  startTendederoWatcher();
   applyWallpaperFromConfig();
   createTray();
 });
@@ -771,9 +870,14 @@ app.on('activate', () => {
 app.on('before-quit', () => {
   app.isQuiting = true;
   if (metricsTimer) clearInterval(metricsTimer);
+  if (tendederoTimer) clearInterval(tendederoTimer);
   if (popoverWindow && !popoverWindow.isDestroyed()) {
     popoverWindow.destroy();
     popoverWindow = null;
+  }
+  if (tendederoWindow && !tendederoWindow.isDestroyed()) {
+    tendederoWindow.destroy();
+    tendederoWindow = null;
   }
   stopWallpaperWindow();
   if (nativeHelper && !nativeHelper.killed) {
@@ -983,5 +1087,33 @@ ipcMain.handle('list-apps', async () => {
 ipcMain.on('close-window', () => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.hide();
+  }
+});
+
+ipcMain.handle('tendedero-get-captures', () => tendederoStore.listCaptures());
+
+ipcMain.handle('tendedero-copy-capture', (event, id) => {
+  const cap = tendederoStore.listCaptures().find((c) => c.id === id);
+  if (!cap || !fs.existsSync(cap.filePath)) return { ok: false };
+  const img = nativeImage.createFromPath(cap.filePath);
+  clipboard.writeImage(img);
+  return { ok: true };
+});
+
+ipcMain.handle('tendedero-delete-capture', (event, id) => {
+  const ok = tendederoStore.deleteCapture(id);
+  emitTendederoUpdate();
+  return { ok };
+});
+
+ipcMain.handle('tendedero-clear-all', () => {
+  tendederoStore.clearAll();
+  emitTendederoUpdate();
+  return { ok: true };
+});
+
+ipcMain.on('tendedero-hide', () => {
+  if (tendederoWindow && !tendederoWindow.isDestroyed()) {
+    tendederoWindow.hide();
   }
 });
