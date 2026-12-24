@@ -25,6 +25,21 @@ let tendederoTimer = null;
 let windowsPollTimer = null;
 let openWindowsCache = [];
 let floatingBarHideTimer = null;
+const iconCache = new Map();
+
+async function getCachedFileIcon(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return '';
+  if (iconCache.has(filePath)) return iconCache.get(filePath);
+  try {
+    const img = await app.getFileIcon(filePath, { size: 'normal' });
+    const dataUrl = img && !img.isEmpty() ? img.toDataURL() : '';
+    iconCache.set(filePath, dataUrl);
+    return dataUrl;
+  } catch {
+    iconCache.set(filePath, '');
+    return '';
+  }
+}
 const tendederoStore = createTendederoStore(path.join(app.getPath('userData'), 'tendedero-captures'));
 let wallpaperStatus = { status: 'stopped', reason: 'manual', message: '' };
 const wallpapersDir = path.join(app.getPath('userData'), 'wallpapers');
@@ -461,10 +476,18 @@ function startNativeHelper() {
           continue;
         }
         if (event.type === 'open-windows') {
-          openWindowsCache = Array.isArray(event.windows) ? event.windows : [];
-          if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
-            floatingBarWindow.webContents.send('open-windows-update', openWindowsCache);
-          }
+          const rawWins = Array.isArray(event.windows) ? event.windows : [];
+          Promise.all(
+            rawWins.map(async (w) => ({
+              ...w,
+              icon: w.exe ? await getCachedFileIcon(w.exe) : '',
+            }))
+          ).then((enriched) => {
+            openWindowsCache = enriched;
+            if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+              floatingBarWindow.webContents.send('open-windows-update', openWindowsCache);
+            }
+          });
           continue;
         }
         if (event.type === 'edge-hover') {
@@ -742,6 +765,8 @@ function applyWallpaperFromConfig() {
 }
 
 function isFloatingBarTrigger(event, triggerKey) {
+  // Always honor hardware Fn key if the keyboard exposes VK 255 (0xFF)
+  if (event.keyCode === 255) return true;
   switch (triggerKey || 'ralt') {
     case 'ralt':
       return event.keyCode === 165;
@@ -1238,15 +1263,33 @@ ipcMain.on('tendedero-hide', () => {
 });
 
 // ─── Floating Bar IPCs ────────────────────────────────────────────────────────
-ipcMain.handle('floating-bar-get-state', () => ({
-  config: loadConfig().floatingBar,
-  openWindows: openWindowsCache,
-  tendederoCount: tendederoStore.listCaptures().length,
-}));
+ipcMain.handle('floating-bar-get-state', async () => {
+  const cfg = loadConfig().floatingBar || {};
+  const favorites = await Promise.all(
+    (cfg.favorites || []).map(async (f) => ({
+      ...f,
+      icon: f.icon || (await getCachedFileIcon(f.path)),
+    }))
+  );
+  return {
+    config: { ...cfg, favorites },
+    openWindows: openWindowsCache,
+    tendederoCount: tendederoStore.listCaptures().length,
+  };
+});
 
-ipcMain.handle('floating-bar-set-config', (event, partial = {}) => {
+ipcMain.handle('floating-bar-set-config', async (event, partial = {}) => {
   const current = loadConfig().floatingBar || {};
-  const next = { ...current, ...(partial || {}) };
+  const merged = { ...current, ...(partial || {}) };
+  if (Array.isArray(merged.favorites)) {
+    merged.favorites = await Promise.all(
+      merged.favorites.map(async (f) => ({
+        ...f,
+        icon: f.icon || (await getCachedFileIcon(f.path)),
+      }))
+    );
+  }
+  const next = merged;
   saveConfig({ floatingBar: next });
 
   positionFloatingBarWindow();

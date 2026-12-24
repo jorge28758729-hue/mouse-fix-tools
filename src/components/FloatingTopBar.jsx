@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow, Sparkles } from 'lucide-react';
+import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow } from 'lucide-react';
 
 const HOVER_VARIANTS = {
   none: {},
@@ -136,7 +136,31 @@ export default function FloatingTopBar() {
   const [metrics, setMetrics] = useState(null);
   const [tendederoCount, setTendederoCount] = useState(0);
   const [clickedId, setClickedId] = useState('');
+  const [hoveredLabel, setHoveredLabel] = useState(null); // { text, x, y }
+  const [scrollIndicators, setScrollIndicators] = useState({ prev: false, next: false });
+
   const canvasRef = useRef(null);
+  const scrollRef = useRef(null);
+  const scrollVelRef = useRef(0);
+  const scrollRafRef = useRef(null);
+
+  const isVertical = config.position === 'left' || config.position === 'right';
+
+  const updateScrollIndicators = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (isVertical) {
+      setScrollIndicators({
+        prev: el.scrollTop > 2,
+        next: el.scrollTop + el.clientHeight < el.scrollHeight - 2,
+      });
+    } else {
+      setScrollIndicators({
+        prev: el.scrollLeft > 2,
+        next: el.scrollLeft + el.clientWidth < el.scrollWidth - 2,
+      });
+    }
+  };
 
   useEffect(() => {
     const syncCanvas = () => {
@@ -144,6 +168,7 @@ export default function FloatingTopBar() {
         canvasRef.current.width = window.innerWidth;
         canvasRef.current.height = window.innerHeight;
       }
+      updateScrollIndicators();
     };
     syncCanvas();
     window.addEventListener('resize', syncCanvas);
@@ -152,13 +177,20 @@ export default function FloatingTopBar() {
       if (res?.config) setConfig(res.config);
       if (Array.isArray(res?.openWindows)) setOpenWindows(res.openWindows);
       if (typeof res?.tendederoCount === 'number') setTendederoCount(res.tendederoCount);
+      setTimeout(updateScrollIndicators, 50);
     });
     window.electronAPI?.getSystemMetrics?.().then((res) => {
       if (res?.latest) setMetrics(res.latest);
     });
 
-    const offCfg = window.electronAPI?.onFloatingBarConfig?.((cfg) => setConfig(cfg));
-    const offWins = window.electronAPI?.onOpenWindowsUpdate?.((wins) => setOpenWindows(wins || []));
+    const offCfg = window.electronAPI?.onFloatingBarConfig?.((cfg) => {
+      setConfig(cfg);
+      setTimeout(updateScrollIndicators, 50);
+    });
+    const offWins = window.electronAPI?.onOpenWindowsUpdate?.((wins) => {
+      setOpenWindows(wins || []);
+      setTimeout(updateScrollIndicators, 50);
+    });
     const offMetrics = window.electronAPI?.onMetricsUpdate?.((payload) => {
       if (payload?.latest) setMetrics(payload.latest);
     });
@@ -168,12 +200,68 @@ export default function FloatingTopBar() {
 
     return () => {
       window.removeEventListener('resize', syncCanvas);
+      if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
       if (offCfg) offCfg();
       if (offWins) offWins();
       if (offMetrics) offMetrics();
       if (offTend) offTend();
     };
   }, []);
+
+  useEffect(() => {
+    updateScrollIndicators();
+  }, [openWindows, config.favorites, isVertical]);
+
+  const startAutoScrollLoop = () => {
+    if (scrollRafRef.current) return;
+    const step = () => {
+      const el = scrollRef.current;
+      const vel = scrollVelRef.current;
+      if (!el || vel === 0) {
+        scrollRafRef.current = null;
+        return;
+      }
+      if (isVertical) el.scrollTop += vel;
+      else el.scrollLeft += vel;
+      updateScrollIndicators();
+      scrollRafRef.current = requestAnimationFrame(step);
+    };
+    scrollRafRef.current = requestAnimationFrame(step);
+  };
+
+  const handleBarMouseMove = (e) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const zone = 46;
+    let vel = 0;
+
+    if (isVertical) {
+      if (e.clientY - rect.top < zone) vel = -6;
+      else if (rect.bottom - e.clientY < zone) vel = 6;
+    } else {
+      if (e.clientX - rect.left < zone) vel = -6;
+      else if (rect.right - e.clientX < zone) vel = 6;
+    }
+
+    scrollVelRef.current = vel;
+    if (vel !== 0) startAutoScrollLoop();
+  };
+
+  const handleBarMouseLeave = () => {
+    scrollVelRef.current = 0;
+    setHoveredLabel(null);
+  };
+
+  const showLabel = (e, text) => {
+    if (!text) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setHoveredLabel({
+      text,
+      x: Math.round(rect.left + rect.width / 2),
+      y: config.position === 'bottom' ? rect.top - 8 : rect.bottom + 8,
+    });
+  };
 
   const triggerClickAnim = (id, event, actionFn) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -202,12 +290,25 @@ export default function FloatingTopBar() {
     }
   };
 
-  const isVertical = config.position === 'left' || config.position === 'right';
   const hoverAnim = HOVER_VARIANTS[config.hoverAnimation] || HOVER_VARIANTS.levitate;
 
   return (
     <div className="w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden relative">
       <canvas ref={canvasRef} className="fixed inset-0 pointer-events-none z-50" />
+
+      {/* Floating Hover Name Tooltip */}
+      {hoveredLabel && (
+        <div
+          style={{
+            left: hoveredLabel.x,
+            top: hoveredLabel.y,
+            transform: config.position === 'bottom' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+          }}
+          className="fixed z-40 pointer-events-none px-2.5 py-1 rounded-lg bg-black/85 backdrop-blur-md border border-white/15 text-[11px] font-bold text-white whitespace-nowrap shadow-xl"
+        >
+          {hoveredLabel.text}
+        </div>
+      )}
 
       <motion.div
         initial={{ opacity: 0, scale: 0.95 }}
@@ -216,153 +317,194 @@ export default function FloatingTopBar() {
           backgroundColor: `rgba(12, 14, 20, ${config.opacity ?? 0.82})`,
           borderColor: 'rgba(255,255,255,0.16)',
         }}
-        className={`backdrop-blur-2xl border shadow-[0_14px_40px_rgba(0,0,0,0.55)] rounded-2xl px-2.5 py-2 flex items-center gap-2 ${
-          isVertical ? 'flex-col max-h-[94vh] overflow-y-auto' : 'flex-row max-w-[96vw] overflow-x-auto'
+        className={`relative backdrop-blur-2xl border shadow-[0_14px_40px_rgba(0,0,0,0.55)] rounded-2xl p-1.5 flex items-center ${
+          isVertical ? 'flex-col max-h-[94vh]' : 'flex-row max-w-[96vw]'
         }`}
       >
-        {/* Optional Windows Start Button */}
-        {config.showStartButton && (
+        {/* Delicate edge overflow indicator lines */}
+        {scrollIndicators.prev && (
+          <div
+            style={{ backgroundColor: config.accentColor || '#22d3ee' }}
+            className={`pointer-events-none absolute z-20 opacity-75 rounded-full shadow-[0_0_8px_currentColor] ${
+              isVertical ? 'top-1 left-3 right-3 h-[2px]' : 'left-1 top-2.5 bottom-2.5 w-[2px]'
+            }`}
+          />
+        )}
+        {scrollIndicators.next && (
+          <div
+            style={{ backgroundColor: config.accentColor || '#22d3ee' }}
+            className={`pointer-events-none absolute z-20 opacity-75 rounded-full shadow-[0_0_8px_currentColor] ${
+              isVertical ? 'bottom-1 left-3 right-3 h-[2px]' : 'right-1 top-2.5 bottom-2.5 w-[2px]'
+            }`}
+          />
+        )}
+
+        <div
+          ref={scrollRef}
+          onScroll={updateScrollIndicators}
+          onMouseMove={handleBarMouseMove}
+          onMouseLeave={handleBarMouseLeave}
+          className={`no-scrollbar flex items-center gap-2 px-1 py-0.5 ${
+            isVertical ? 'flex-col overflow-y-auto max-h-[90vh]' : 'flex-row overflow-x-auto max-w-[92vw]'
+          }`}
+        >
+          {/* Optional Windows Start Button */}
+          {config.showStartButton && (
+            <motion.button
+              whileHover={hoverAnim}
+              animate={getClickAnimate('start')}
+              onMouseEnter={(e) => showLabel(e, 'Inicio de Windows')}
+              onMouseLeave={() => setHoveredLabel(null)}
+              onClick={(e) => triggerClickAnim('start', e, () => window.electronAPI?.openStartMenu?.())}
+              className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <svg width="17" height="17" viewBox="0 0 16 16" fill="none">
+                <rect x="1" y="1" width="6" height="6" rx="1" fill="#38bdf8" />
+                <rect x="9" y="1" width="6" height="6" rx="1" fill="#38bdf8" />
+                <rect x="1" y="9" width="6" height="6" rx="1" fill="#0284c7" />
+                <rect x="9" y="9" width="6" height="6" rx="1" fill="#0284c7" />
+              </svg>
+            </motion.button>
+          )}
+
+          {/* Favorite Apps (Real Icons, name on hover) */}
+          {(config.favorites || []).length > 0 && (
+            <>
+              <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
+              {(config.favorites || []).map((fav) => (
+                <motion.button
+                  key={fav.path}
+                  whileHover={hoverAnim}
+                  animate={getClickAnimate(`fav-${fav.path}`)}
+                  onMouseEnter={(e) => showLabel(e, fav.name)}
+                  onMouseLeave={() => setHoveredLabel(null)}
+                  onClick={(e) =>
+                    triggerClickAnim(`fav-${fav.path}`, e, () => window.electronAPI?.launchFavoriteApp?.(fav.path))
+                  }
+                  className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center shrink-0 cursor-pointer overflow-hidden p-1.5"
+                >
+                  {fav.icon ? (
+                    <img src={fav.icon} alt={fav.name} className="w-7 h-7 object-contain pointer-events-none" />
+                  ) : (
+                    <span className="text-xs font-black text-white">{fav.name.slice(0, 2).toUpperCase()}</span>
+                  )}
+                </motion.button>
+              ))}
+            </>
+          )}
+
+          {/* Open Windows (Real Icons, name on hover) */}
+          {openWindows.length > 0 && (
+            <>
+              <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
+              {openWindows.map((win) => (
+                <motion.button
+                  key={win.hwnd}
+                  whileHover={hoverAnim}
+                  animate={getClickAnimate(`win-${win.hwnd}`)}
+                  onMouseEnter={(e) => showLabel(e, win.proc ? `${win.proc} — ${win.title}` : win.title)}
+                  onMouseLeave={() => setHoveredLabel(null)}
+                  onClick={(e) =>
+                    triggerClickAnim(`win-${win.hwnd}`, e, () => window.electronAPI?.focusOpenWindow?.(win.hwnd))
+                  }
+                  className={`relative w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer p-1.5 ${
+                    win.active
+                      ? 'bg-cyan-500/20 border-cyan-400/45'
+                      : 'bg-white/5 border-white/10 hover:bg-white/15'
+                  }`}
+                >
+                  {win.icon ? (
+                    <img src={win.icon} alt={win.proc || win.title} className="w-7 h-7 object-contain pointer-events-none" />
+                  ) : (
+                    <AppWindow size={18} className={win.active ? 'text-cyan-300' : 'text-white/70'} />
+                  )}
+                  {win.active && (
+                    <span
+                      style={{ backgroundColor: config.accentColor || '#22d3ee' }}
+                      className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full"
+                    />
+                  )}
+                </motion.button>
+              ))}
+            </>
+          )}
+
+          {/* Tendedero Quick Toggle */}
+          <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
           <motion.button
             whileHover={hoverAnim}
-            animate={getClickAnimate('start')}
-            onClick={(e) => triggerClickAnim('start', e, () => window.electronAPI?.openStartMenu?.())}
-            title="Menú Inicio de Windows"
-            className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center shrink-0 cursor-pointer"
+            animate={getClickAnimate('tendedero')}
+            onMouseEnter={(e) => showLabel(e, `Tendedero (${tendederoCount})`)}
+            onMouseLeave={() => setHoveredLabel(null)}
+            onClick={(e) => triggerClickAnim('tendedero', e, () => window.electronAPI?.toggleTendederoWindow?.())}
+            className="relative h-10 px-2.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 flex items-center gap-1.5 text-[11px] font-bold text-cyan-300 shrink-0 cursor-pointer"
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <rect x="1" y="1" width="6" height="6" rx="1" fill="#38bdf8" />
-              <rect x="9" y="1" width="6" height="6" rx="1" fill="#38bdf8" />
-              <rect x="1" y="9" width="6" height="6" rx="1" fill="#0284c7" />
-              <rect x="9" y="9" width="6" height="6" rx="1" fill="#0284c7" />
-            </svg>
+            <Camera size={15} />
+            {tendederoCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-cyan-500 text-black text-[9px] font-black">
+                {tendederoCount}
+              </span>
+            )}
           </motion.button>
-        )}
 
-        {/* Favorite Apps */}
-        {(config.favorites || []).length > 0 && (
-          <>
-            <div className={isVertical ? 'w-6 h-px bg-white/10' : 'w-px h-6 bg-white/10'} />
-            {(config.favorites || []).map((fav) => (
-              <motion.button
-                key={fav.path}
-                whileHover={hoverAnim}
-                animate={getClickAnimate(`fav-${fav.path}`)}
-                onClick={(e) =>
-                  triggerClickAnim(`fav-${fav.path}`, e, () => window.electronAPI?.launchFavoriteApp?.(fav.path))
-                }
-                title={fav.name}
-                className="w-9 h-9 rounded-xl bg-gradient-to-br from-white/15 to-white/5 border border-white/15 flex items-center justify-center text-xs font-black text-white shrink-0 cursor-pointer"
-              >
-                {fav.name.slice(0, 2).toUpperCase()}
-              </motion.button>
-            ))}
-          </>
-        )}
-
-        {/* Open Windows */}
-        {openWindows.length > 0 && (
-          <>
-            <div className={isVertical ? 'w-6 h-px bg-white/10' : 'w-px h-6 bg-white/10'} />
-            {openWindows.slice(0, 8).map((win) => (
-              <motion.button
-                key={win.hwnd}
-                whileHover={hoverAnim}
-                animate={getClickAnimate(`win-${win.hwnd}`)}
-                onClick={(e) =>
-                  triggerClickAnim(`win-${win.hwnd}`, e, () => window.electronAPI?.focusOpenWindow?.(win.hwnd))
-                }
-                title={`${win.proc} — ${win.title}`}
-                className={`relative px-2.5 h-9 rounded-xl border flex items-center gap-1.5 text-[11px] font-semibold shrink-0 cursor-pointer ${
-                  win.active
-                    ? 'bg-cyan-500/20 border-cyan-400/45 text-cyan-100'
-                    : 'bg-white/5 border-white/10 text-white/75 hover:text-white'
-                }`}
-              >
-                <AppWindow size={13} className={win.active ? 'text-cyan-300' : 'text-white/50'} />
-                {!isVertical && (
-                  <span className="max-w-[82px] truncate">{win.proc || win.title}</span>
-                )}
-                {win.active && (
-                  <span
-                    style={{ backgroundColor: config.accentColor || '#22d3ee' }}
-                    className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full"
-                  />
-                )}
-              </motion.button>
-            ))}
-          </>
-        )}
-
-        {/* Tendedero Quick Toggle */}
-        <div className={isVertical ? 'w-6 h-px bg-white/10' : 'w-px h-6 bg-white/10'} />
-        <motion.button
-          whileHover={hoverAnim}
-          animate={getClickAnimate('tendedero')}
-          onClick={(e) => triggerClickAnim('tendedero', e, () => window.electronAPI?.toggleTendederoWindow?.())}
-          title="Abrir / Ocultar Tendedero"
-          className="relative h-9 px-2.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 flex items-center gap-1.5 text-[11px] font-bold text-cyan-300 shrink-0 cursor-pointer"
-        >
-          <Camera size={14} />
-          {tendederoCount > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full bg-cyan-500 text-black text-[9px] font-black">
-              {tendederoCount}
-            </span>
-          )}
-        </motion.button>
-
-        {/* System Metrics */}
-        {metrics && (
-          <>
-            <div className={isVertical ? 'w-6 h-px bg-white/10' : 'w-px h-6 bg-white/10'} />
-            <div className={`flex items-center gap-1.5 ${isVertical ? 'flex-col' : 'flex-row'}`}>
-              <motion.button
-                whileHover={hoverAnim}
-                animate={getClickAnimate('m-net')}
-                onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
-                className="h-9 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-sky-300 tabular-nums cursor-pointer"
-                title="Red (clic para abrir Monitor)"
-              >
-                <Wifi size={12} />
-                <span>↓{formatShortBps(metrics.downBps)}</span>
-              </motion.button>
-
-              <motion.button
-                whileHover={hoverAnim}
-                animate={getClickAnimate('m-cpu')}
-                onClick={(e) => triggerClickAnim('m-cpu', e, () => window.electronAPI?.openMonitorPopover?.('cpu'))}
-                className="h-9 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-cyan-300 tabular-nums cursor-pointer"
-                title="CPU (clic para abrir Monitor)"
-              >
-                <Cpu size={12} />
-                <span>{Math.round(metrics.cpuPct || 0)}%</span>
-              </motion.button>
-
-              <motion.button
-                whileHover={hoverAnim}
-                animate={getClickAnimate('m-ram')}
-                onClick={(e) => triggerClickAnim('m-ram', e, () => window.electronAPI?.openMonitorPopover?.('ram'))}
-                className="h-9 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-purple-300 tabular-nums cursor-pointer"
-                title="RAM (clic para abrir Monitor)"
-              >
-                <HardDrive size={12} />
-                <span>{Math.round(metrics.ramPct || 0)}%</span>
-              </motion.button>
-
-              {typeof metrics.batteryPct === 'number' && (
+          {/* System Metrics */}
+          {metrics && (
+            <>
+              <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
+              <div className={`flex items-center gap-1.5 shrink-0 ${isVertical ? 'flex-col' : 'flex-row'}`}>
                 <motion.button
                   whileHover={hoverAnim}
-                  animate={getClickAnimate('m-bat')}
-                  onClick={(e) => triggerClickAnim('m-bat', e, () => window.electronAPI?.openMonitorPopover?.('battery'))}
-                  className="h-9 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-emerald-300 tabular-nums cursor-pointer"
-                  title="Batería (clic para abrir Monitor)"
+                  animate={getClickAnimate('m-net')}
+                  onMouseEnter={(e) => showLabel(e, 'Monitor de Red')}
+                  onMouseLeave={() => setHoveredLabel(null)}
+                  onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
+                  className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-sky-300 tabular-nums cursor-pointer"
                 >
-                  <BatteryCharging size={12} />
-                  <span>{metrics.batteryPct}%</span>
+                  <Wifi size={12} />
+                  <span>↓{formatShortBps(metrics.downBps)}</span>
                 </motion.button>
-              )}
-            </div>
-          </>
-        )}
+
+                <motion.button
+                  whileHover={hoverAnim}
+                  animate={getClickAnimate('m-cpu')}
+                  onMouseEnter={(e) => showLabel(e, 'Monitor de CPU')}
+                  onMouseLeave={() => setHoveredLabel(null)}
+                  onClick={(e) => triggerClickAnim('m-cpu', e, () => window.electronAPI?.openMonitorPopover?.('cpu'))}
+                  className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-cyan-300 tabular-nums cursor-pointer"
+                >
+                  <Cpu size={12} />
+                  <span>{Math.round(metrics.cpuPct || 0)}%</span>
+                </motion.button>
+
+                <motion.button
+                  whileHover={hoverAnim}
+                  animate={getClickAnimate('m-ram')}
+                  onMouseEnter={(e) => showLabel(e, 'Monitor de Memoria RAM')}
+                  onMouseLeave={() => setHoveredLabel(null)}
+                  onClick={(e) => triggerClickAnim('m-ram', e, () => window.electronAPI?.openMonitorPopover?.('ram'))}
+                  className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-purple-300 tabular-nums cursor-pointer"
+                >
+                  <HardDrive size={12} />
+                  <span>{Math.round(metrics.ramPct || 0)}%</span>
+                </motion.button>
+
+                {typeof metrics.batteryPct === 'number' && (
+                  <motion.button
+                    whileHover={hoverAnim}
+                    animate={getClickAnimate('m-bat')}
+                    onMouseEnter={(e) => showLabel(e, 'Batería y Disco')}
+                    onMouseLeave={() => setHoveredLabel(null)}
+                    onClick={(e) => triggerClickAnim('m-bat', e, () => window.electronAPI?.openMonitorPopover?.('battery'))}
+                    className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-emerald-300 tabular-nums cursor-pointer"
+                  >
+                    <BatteryCharging size={12} />
+                    <span>{metrics.batteryPct}%</span>
+                  </motion.button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </motion.div>
     </div>
   );

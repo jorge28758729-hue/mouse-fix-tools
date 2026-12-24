@@ -422,12 +422,17 @@ public class NovaHandler
             uint pid = 0;
             GetWindowThreadProcessId(hWnd, out pid);
             string procName = "";
-            try { procName = Process.GetProcessById((int)pid).ProcessName; } catch { }
+            string exePath = "";
+            try {
+                var p = Process.GetProcessById((int)pid);
+                procName = p.ProcessName;
+                exePath = p.MainModule.FileName;
+            } catch { }
             if (procName == "TextInputHost" || procName == "ShellExperienceHost") return true;
 
             if (!first) sbList.Append(",");
             first = false;
-            sbList.Append("{\"hwnd\":" + hWnd.ToInt64() + ",\"pid\":" + pid + ",\"proc\":\"" + EscapeJson(procName) + "\",\"title\":\"" + EscapeJson(title) + "\",\"active\":" + (hWnd == fg ? "true" : "false") + "}");
+            sbList.Append("{\"hwnd\":" + hWnd.ToInt64() + ",\"pid\":" + pid + ",\"proc\":\"" + EscapeJson(procName) + "\",\"exe\":\"" + EscapeJson(exePath) + "\",\"title\":\"" + EscapeJson(title) + "\",\"active\":" + (hWnd == fg ? "true" : "false") + "}");
             return true;
         }, IntPtr.Zero);
 
