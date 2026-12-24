@@ -472,6 +472,11 @@ function startNativeHelper() {
           if (wallpaperWindow && !wallpaperWindow.isDestroyed()) {
             attachWallpaperWindow();
           }
+          const fb = loadConfig().floatingBar || {};
+          sendNativeCommand({
+            cmd: 'set-mask-win-key',
+            enabled: Boolean(fb.enabled && !fb.alwaysVisible && (fb.triggerKey || 'lwin') === 'lwin'),
+          });
           sendNativeCommand({ cmd: 'list-windows' });
           continue;
         }
@@ -892,12 +897,26 @@ function startWindowsPolling() {
 }
 
 // ─── Tendedero (Clipboard Image + Text Captures) ─────────────────────────────
-function positionTendederoWindow() {
-  if (!tendederoWindow || tendederoWindow.isDestroyed()) return;
+function getTendederoBounds() {
   const fb = loadConfig().floatingBar || {};
   const pos = fb.tendederoPosition || 'top';
-  const b = getEdgeBounds(pos, { width: 650, height: 134 }, { width: 220, height: 520 });
-  tendederoWindow.setBounds(b, false);
+  const b = getEdgeBounds(pos, { width: 650, height: 350 }, { width: 420, height: 520 });
+  const barVisible =
+    fb.enabled &&
+    (fb.alwaysVisible || (floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()));
+
+  if (barVisible && (fb.position || 'top') === pos) {
+    if (pos === 'top') b.y += 84;
+    else if (pos === 'bottom') b.y -= 84;
+    else if (pos === 'left') b.x += 92;
+    else if (pos === 'right') b.x -= 92;
+  }
+  return b;
+}
+
+function positionTendederoWindow() {
+  if (!tendederoWindow || tendederoWindow.isDestroyed()) return;
+  tendederoWindow.setBounds(getTendederoBounds(), false);
 }
 
 function createTendederoWindow() {
@@ -907,7 +926,7 @@ function createTendederoWindow() {
 
   const fb = loadConfig().floatingBar || {};
   const pos = fb.tendederoPosition || 'top';
-  const b = getEdgeBounds(pos, { width: 650, height: 134 }, { width: 220, height: 520 });
+  const b = getTendederoBounds();
 
   tendederoWindow = new BrowserWindow({
     x: b.x,
@@ -1295,6 +1314,10 @@ ipcMain.handle('floating-bar-set-config', async (event, partial = {}) => {
   saveConfig({ floatingBar: next });
 
   positionFloatingBarWindow();
+  sendNativeCommand({
+    cmd: 'set-mask-win-key',
+    enabled: Boolean(next.enabled && !next.alwaysVisible && (next.triggerKey || 'lwin') === 'lwin'),
+  });
   if (tendederoWindow && !tendederoWindow.isDestroyed()) {
     tendederoWindow.loadFile(path.join(__dirname, 'tendedero.html'), {
       query: { pos: next.tendederoPosition || 'top' },

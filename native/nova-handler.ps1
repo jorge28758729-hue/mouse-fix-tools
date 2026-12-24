@@ -50,6 +50,9 @@ public class NovaHandler
     private static LowLevelProc _keyProc;
 
     private static volatile bool _invertScroll = false;
+    private static volatile bool _maskWinKey = true;
+    private static bool _winHeld = false;
+    private static bool _winComboUsed = false;
     private static int _activeButtons = 0;
     private static DateTime _lastRawMouseTime = DateTime.MinValue;
     private static readonly object _stdoutLock = new object();
@@ -351,6 +354,30 @@ public class NovaHandler
             bool isUp = (msg == WM_KEYUP || msg == WM_SYSKEYUP);
             if (isDown || isUp)
             {
+                if (info.vkCode == 0x5B || info.vkCode == 0x5C)
+                {
+                    if (isDown)
+                    {
+                        if (!_winHeld) _winComboUsed = false;
+                        _winHeld = true;
+                    }
+                    else if (isUp)
+                    {
+                        if (_maskWinKey && _winHeld && !_winComboUsed)
+                        {
+                            // Mask Start Menu on release (AutoHotkey/PowerToys #MenuMaskKey technique)
+                            INPUT[] mask = new INPUT[] { MakeKey(0xE8, false), MakeKey(0xE8, true) };
+                            SendInput(2, mask, Marshal.SizeOf(typeof(INPUT)));
+                        }
+                        _winHeld = false;
+                        _winComboUsed = false;
+                    }
+                }
+                else if (_winHeld && isDown)
+                {
+                    _winComboUsed = true;
+                }
+
                 int flags = GetModifierFlags();
                 string evType = isDown ? "key-down" : "key-up";
                 Emit("{\"type\":\"" + evType + "\",\"keyCode\":" + info.vkCode + ",\"flags\":" + flags + ",\"isRepeat\":false}");
@@ -509,6 +536,11 @@ public class NovaHandler
         _invertScroll = enabled;
     }
 
+    public static void SetMaskWinKey(bool enabled)
+    {
+        _maskWinKey = enabled;
+    }
+
     public static void Run(bool initialInvertScroll)
     {
         _invertScroll = initialInvertScroll;
@@ -558,6 +590,9 @@ $null = $stdinJob.AddScript({
                 }
                 'set-invert-scroll' {
                     [NovaHandler]::SetInvertScroll([bool]$msg.enabled)
+                }
+                'set-mask-win-key' {
+                    [NovaHandler]::SetMaskWinKey([bool]$msg.enabled)
                 }
                 'attach-wallpaper' {
                     [NovaHandler]::AttachWallpaper([int64]$msg.hwnd)
