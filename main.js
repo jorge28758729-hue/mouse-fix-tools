@@ -1474,6 +1474,16 @@ ipcMain.on('floating-bar-open-popover', (event, tab) => {
   togglePopover({ tab: tab || 'cpu' });
 });
 
+ipcMain.on('floating-bar-open-main', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  } else {
+    createWindow(true);
+  }
+});
+
 // ─── 10-Day Weather Popover ───────────────────────────────────────────────────
 function createWeatherWindow() {
   if (weatherWindow && !weatherWindow.isDestroyed()) return weatherWindow;

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow, Activity } from 'lucide-react';
+import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow, Activity, Settings } from 'lucide-react';
 import ClockWidget from './ClockWidget';
 
 const HOVER_VARIANTS = {
@@ -466,6 +466,18 @@ export default function FloatingTopBar() {
                 {tendederoCount}
               </span>
             )}
+          </motion.button>
+
+          {/* Open MOUSE FIX Control Panel */}
+          <motion.button
+            whileHover={hoverAnim}
+            animate={getClickAnimate('settings')}
+            onMouseEnter={(e) => showLabel(e, 'Panel de Configuración (MOUSE FIX)')}
+            onMouseLeave={() => setHoveredLabel(null)}
+            onClick={(e) => triggerClickAnim('settings', e, () => window.electronAPI?.openMainWindow?.())}
+            className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white/75 hover:text-white shrink-0 cursor-pointer"
+          >
+            <Settings size={15} />
           </motion.button>
 
           {/* System Metrics */}
