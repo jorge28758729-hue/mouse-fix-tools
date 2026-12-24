@@ -1,11 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { isValidPingTarget, parseWindowsPingOutput, createPingMonitor } = require('../lib/ping-monitor');
+const { normalizePingTarget, isValidPingTarget, parseWindowsPingOutput, createPingMonitor } = require('../lib/ping-monitor');
 
 test('isValidPingTarget accepts valid IPs and hostnames and rejects shell metacharacters', () => {
+  assert.equal(normalizePingTarget('https://www.google.com/search'), 'www.google.com');
   assert.equal(isValidPingTarget('8.8.8.8'), true);
-  assert.equal(isValidPingTarget('google.com'), true);
+  assert.equal(isValidPingTarget('www.google.com'), true);
+  assert.equal(isValidPingTarget('https://www.google.com/'), true);
   assert.equal(isValidPingTarget('192.168.1.1'), true);
   assert.equal(isValidPingTarget('8.8.8.8 & calc'), false);
   assert.equal(isValidPingTarget(''), false);
