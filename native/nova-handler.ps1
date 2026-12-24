@@ -643,10 +643,10 @@ public class NovaHandler
     {
         var bounds = Screen.PrimaryScreen.Bounds;
         string edge = "";
-        if (y <= bounds.Top + 3) edge = "top";
-        else if (y >= bounds.Bottom - 4) edge = "bottom";
-        else if (x <= bounds.Left + 3) edge = "left";
-        else if (x >= bounds.Right - 4) edge = "right";
+        if (y <= bounds.Top) edge = "top";
+        else if (y >= bounds.Bottom - 1) edge = "bottom";
+        else if (x <= bounds.Left) edge = "left";
+        else if (x >= bounds.Right - 1) edge = "right";
 
         if (edge != _lastEdge)
         {

@@ -30,6 +30,7 @@ let tendederoTimer = null;
 let windowsPollTimer = null;
 let openWindowsCache = [];
 let floatingBarHideTimer = null;
+let edgeHoverShowTimer = null;
 let winTriggerHoldTimer = null;
 let tendederoAutoHideTimer = null;
 const iconCache = new Map();
@@ -565,14 +566,24 @@ function startNativeHelper() {
           if (fb.enabled && !fb.alwaysVisible && fb.edgeHover !== false) {
             if (event.edge === (fb.position || 'top')) {
               if (floatingBarHideTimer) clearTimeout(floatingBarHideTimer);
-              showFloatingBarWindow();
-            } else if (event.edge === '' && floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()) {
-              if (floatingBarHideTimer) clearTimeout(floatingBarHideTimer);
-              floatingBarHideTimer = setTimeout(() => {
-                if (floatingBarWindow && !floatingBarWindow.isDestroyed() && !floatingBarWindow.isFocused()) {
-                  floatingBarWindow.hide();
-                }
-              }, 1600);
+              if (edgeHoverShowTimer) clearTimeout(edgeHoverShowTimer);
+              edgeHoverShowTimer = setTimeout(() => {
+                edgeHoverShowTimer = null;
+                showFloatingBarWindow();
+              }, 180);
+            } else {
+              if (edgeHoverShowTimer) {
+                clearTimeout(edgeHoverShowTimer);
+                edgeHoverShowTimer = null;
+              }
+              if (event.edge === '' && floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()) {
+                if (floatingBarHideTimer) clearTimeout(floatingBarHideTimer);
+                floatingBarHideTimer = setTimeout(() => {
+                  if (floatingBarWindow && !floatingBarWindow.isDestroyed() && !floatingBarWindow.isFocused()) {
+                    floatingBarWindow.hide();
+                  }
+                }, 1400);
+              }
             }
           }
           continue;
