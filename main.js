@@ -234,6 +234,22 @@ function updateBarSettings(settings) {
   refreshTrayMenu();
 }
 
+function loadAppPage(win, hash = '') {
+  if (!win || win.isDestroyed()) return;
+  const distPath = path.join(__dirname, 'dist', 'index.html');
+  if (app.isPackaged) {
+    win.loadFile(distPath, hash ? { hash } : undefined);
+    return;
+  }
+  const url = hash ? `http://127.0.0.1:5173/#${hash}` : 'http://127.0.0.1:5173';
+  win.webContents.once('did-fail-load', () => {
+    if (!win.isDestroyed() && fs.existsSync(distPath)) {
+      win.loadFile(distPath, hash ? { hash } : undefined);
+    }
+  });
+  win.loadURL(url);
+}
+
 function createWindow(showOnReady = false) {
   if (mainWindow) {
     if (showOnReady) {
@@ -266,11 +282,7 @@ function createWindow(showOnReady = false) {
     }
   });
 
-  if (!app.isPackaged) {
-    mainWindow.loadURL('http://127.0.0.1:5173');
-  } else {
-    mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
-  }
+  loadAppPage(mainWindow);
 
   mainWindow.once('ready-to-show', () => {
     if (showOnReady) {
@@ -688,11 +700,7 @@ function createPopoverWindow() {
     }
   });
 
-  if (!app.isPackaged) {
-    popoverWindow.loadURL('http://127.0.0.1:5173/#/popover');
-  } else {
-    popoverWindow.loadFile(path.join(__dirname, 'dist', 'index.html'), { hash: '/popover' });
-  }
+  loadAppPage(popoverWindow, '/popover');
 
   popoverWindow.on('blur', () => {
     lastPopoverBlurTime = Date.now();
@@ -950,11 +958,7 @@ function createFloatingBarWindow() {
 
   floatingBarWindow.setAlwaysOnTop(true, 'screen-saver');
 
-  if (!app.isPackaged) {
-    floatingBarWindow.loadURL('http://127.0.0.1:5173/#/topbar');
-  } else {
-    floatingBarWindow.loadFile(path.join(__dirname, 'dist', 'index.html'), { hash: '/topbar' });
-  }
+  loadAppPage(floatingBarWindow, '/topbar');
 
   floatingBarWindow.on('closed', () => {
     floatingBarWindow = null;
@@ -1514,11 +1518,7 @@ function createWeatherWindow() {
   });
 
   weatherWindow.setAlwaysOnTop(true, 'pop-up-menu');
-  if (!app.isPackaged) {
-    weatherWindow.loadURL('http://127.0.0.1:5173/#/weather');
-  } else {
-    weatherWindow.loadFile(path.join(__dirname, 'dist', 'index.html'), { hash: '/weather' });
-  }
+  loadAppPage(weatherWindow, '/weather');
 
   weatherWindow.on('blur', () => {
     if (weatherWindow && !weatherWindow.isDestroyed() && weatherWindow.isVisible()) {
