@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage, clipboard } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage, clipboard, Notification } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -7,6 +7,7 @@ const { createMetricsCollector } = require('./lib/windows-metrics');
 const { createTendederoStore } = require('./lib/tendedero-manager');
 const { createWeatherService } = require('./lib/weather-service');
 const { createPingMonitor } = require('./lib/ping-monitor');
+const { getDateKey, shouldTriggerReminder } = require('./lib/clock-tools');
 const {
   isValidVideoFile,
   sanitizeWallpaperConfig,
@@ -114,6 +115,7 @@ function loadConfig(forceReload = false) {
     showMenuBarMonitor: true,
     enableTendedero: true,
     batteryMode: 'menubar',
+    reminders: [],
     wallpaper: sanitizeWallpaperConfig({}),
     floatingBar: {
       enabled: true,
@@ -1129,6 +1131,7 @@ app.whenReady().then(() => {
   startMetricsLoop();
   startTendederoWatcher();
   startWindowsPolling();
+  startReminderLoop();
   applyWallpaperFromConfig();
 });
 
@@ -1571,3 +1574,164 @@ ipcMain.on('weather-hide-popover', () => {
 ipcMain.handle('ping-get-state', () => pingMonitor.getState());
 ipcMain.handle('ping-start', (event, target) => pingMonitor.start(target));
 ipcMain.handle('ping-stop', () => pingMonitor.stop(true));
+
+// ─── Reminders & Countdown ────────────────────────────────────────────────────
+let reminderLoopTimer = null;
+let countdownTimer = null;
+let countdownState = {
+  running: false,
+  remainingMs: 5 * 60 * 1000,
+  totalMs: 5 * 60 * 1000,
+  endAt: null,
+};
+
+function emitReminders(list) {
+  if (weatherWindow && !weatherWindow.isDestroyed()) {
+    weatherWindow.webContents.send('reminders-update', list);
+  }
+}
+
+function getCountdownSnapshot() {
+  if (countdownState.running && countdownState.endAt) {
+    const rem = Math.max(0, countdownState.endAt - Date.now());
+    return { ...countdownState, remainingMs: rem };
+  }
+  return { ...countdownState };
+}
+
+function emitCountdown() {
+  if (weatherWindow && !weatherWindow.isDestroyed()) {
+    weatherWindow.webContents.send('countdown-update', getCountdownSnapshot());
+  }
+}
+
+function startReminderLoop() {
+  if (reminderLoopTimer) clearInterval(reminderLoopTimer);
+  reminderLoopTimer = setInterval(() => {
+    const cfg = loadConfig();
+    const list = Array.isArray(cfg.reminders) ? cfg.reminders : [];
+    const now = new Date();
+    const today = getDateKey(now);
+    let changed = false;
+
+    const updated = list.map((r) => {
+      if (shouldTriggerReminder(r, now)) {
+        changed = true;
+        try {
+          if (Notification.isSupported()) {
+            new Notification({
+              title: `⏰ Recordatorio (${r.time})`,
+              body: r.text || 'Recordatorio de MOUSE FIX',
+            }).show();
+          }
+        } catch {}
+        return { ...r, lastFiredDate: today };
+      }
+      return r;
+    });
+
+    if (changed) {
+      saveConfig({ reminders: updated });
+      emitReminders(updated);
+    }
+  }, 5000);
+}
+
+ipcMain.handle('reminders-get', () => loadConfig().reminders || []);
+
+ipcMain.handle('reminders-add', (event, { time, text } = {}) => {
+  const cleanText = String(text || '').trim();
+  if (!/^\d{2}:\d{2}$/.test(String(time || '')) || !cleanText) {
+    return { ok: false, reminders: loadConfig().reminders || [] };
+  }
+  const list = [...(loadConfig().reminders || [])];
+  list.push({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    time: String(time),
+    text: cleanText,
+    enabled: true,
+    lastFiredDate: '',
+  });
+  list.sort((a, b) => a.time.localeCompare(b.time));
+  saveConfig({ reminders: list });
+  emitReminders(list);
+  return { ok: true, reminders: list };
+});
+
+ipcMain.handle('reminders-toggle', (event, id) => {
+  const list = (loadConfig().reminders || []).map((r) =>
+    r.id === id ? { ...r, enabled: !r.enabled } : r
+  );
+  saveConfig({ reminders: list });
+  emitReminders(list);
+  return { ok: true, reminders: list };
+});
+
+ipcMain.handle('reminders-delete', (event, id) => {
+  const list = (loadConfig().reminders || []).filter((r) => r.id !== id);
+  saveConfig({ reminders: list });
+  emitReminders(list);
+  return { ok: true, reminders: list };
+});
+
+ipcMain.handle('countdown-get', () => getCountdownSnapshot());
+
+ipcMain.handle('countdown-start', (event, durationMs) => {
+  if (countdownTimer) clearInterval(countdownTimer);
+  const ms = typeof durationMs === 'number' && durationMs > 0 ? durationMs : countdownState.remainingMs;
+  if (ms <= 0) return getCountdownSnapshot();
+
+  countdownState = {
+    running: true,
+    remainingMs: ms,
+    totalMs: typeof durationMs === 'number' && durationMs > 0 ? durationMs : countdownState.totalMs,
+    endAt: Date.now() + ms,
+  };
+
+  countdownTimer = setInterval(() => {
+    const rem = Math.max(0, countdownState.endAt - Date.now());
+    if (rem <= 0) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+      countdownState = { ...countdownState, running: false, remainingMs: 0, endAt: null };
+      try {
+        if (Notification.isSupported()) {
+          new Notification({
+            title: '⏳ Cuenta Regresiva Finalizada',
+            body: 'El temporizador llegó a 00:00.',
+          }).show();
+        }
+      } catch {}
+    }
+    emitCountdown();
+  }, 250);
+
+  emitCountdown();
+  return getCountdownSnapshot();
+});
+
+ipcMain.handle('countdown-pause', () => {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  const snap = getCountdownSnapshot();
+  countdownState = { ...snap, running: false, endAt: null };
+  emitCountdown();
+  return countdownState;
+});
+
+ipcMain.handle('countdown-reset', () => {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  countdownState = {
+    running: false,
+    remainingMs: countdownState.totalMs || 5 * 60 * 1000,
+    totalMs: countdownState.totalMs || 5 * 60 * 1000,
+    endAt: null,
+  };
+  emitCountdown();
+  return countdownState;
+});

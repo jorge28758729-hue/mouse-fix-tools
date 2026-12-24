@@ -92,4 +92,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('ping-update', subscription);
     return () => ipcRenderer.removeListener('ping-update', subscription);
   },
+  getReminders: () => ipcRenderer.invoke('reminders-get'),
+  addReminder: (item) => ipcRenderer.invoke('reminders-add', item),
+  toggleReminder: (id) => ipcRenderer.invoke('reminders-toggle', id),
+  deleteReminder: (id) => ipcRenderer.invoke('reminders-delete', id),
+  onRemindersUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('reminders-update', subscription);
+    return () => ipcRenderer.removeListener('reminders-update', subscription);
+  },
+  getCountdownState: () => ipcRenderer.invoke('countdown-get'),
+  startCountdown: (durationMs) => ipcRenderer.invoke('countdown-start', durationMs),
+  pauseCountdown: () => ipcRenderer.invoke('countdown-pause'),
+  resetCountdown: () => ipcRenderer.invoke('countdown-reset'),
+  onCountdownUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('countdown-update', subscription);
+    return () => ipcRenderer.removeListener('countdown-update', subscription);
+  },
 });
