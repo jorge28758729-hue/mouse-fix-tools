@@ -183,10 +183,17 @@ function createTray() {}
 
 function toggleAutoStart(enabled) {
   saveConfig({ autoStart: enabled });
+  const args = [];
+  if (!app.isPackaged) {
+    args.push(app.getAppPath());
+  }
+  if (enabled) {
+    args.push('--hidden');
+  }
   app.setLoginItemSettings({
     openAtLogin: enabled,
     path: app.getPath('exe'),
-    args: enabled ? ['--hidden'] : [],
+    args,
   });
   refreshTrayMenu();
 }
