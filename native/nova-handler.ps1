@@ -202,6 +202,15 @@ public class NovaHandler
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hWnd);
 
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
     private class RawInputForm : Form
     {
         public RawInputForm()
@@ -444,7 +453,25 @@ public class NovaHandler
     {
         IntPtr hWnd = new IntPtr(hwndLong);
         if (IsIconic(hWnd)) ShowWindow(hWnd, 9); // SW_RESTORE
-        SetForegroundWindow(hWnd);
+        else ShowWindow(hWnd, 5); // SW_SHOW
+
+        IntPtr fg = GetForegroundWindow();
+        uint dummy;
+        uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;
+        uint curThread = GetCurrentThreadId();
+
+        if (fgThread != 0 && fgThread != curThread)
+        {
+            AttachThreadInput(curThread, fgThread, true);
+            BringWindowToTop(hWnd);
+            SetForegroundWindow(hWnd);
+            AttachThreadInput(curThread, fgThread, false);
+        }
+        else
+        {
+            BringWindowToTop(hWnd);
+            SetForegroundWindow(hWnd);
+        }
     }
 
     public static void AttachWallpaper(long hwndLong)

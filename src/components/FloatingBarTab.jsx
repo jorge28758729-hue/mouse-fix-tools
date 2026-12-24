@@ -27,6 +27,7 @@ const CLICK_PRESETS = [
 ];
 
 const TRIGGER_KEYS = [
+  { id: 'lwin', label: 'Tecla Windows' },
   { id: 'ralt', label: 'Alt Derecho (AltGr)' },
   { id: 'rctrl', label: 'Ctrl Derecho' },
   { id: 'fn', label: 'Tecla Fn (si el teclado la expone)' },
@@ -115,7 +116,7 @@ export default function FloatingBarTab({ config, onUpdate }) {
               Tecla Disparadora
             </label>
             <select
-              value={config?.triggerKey || 'ralt'}
+              value={config?.triggerKey || 'lwin'}
               onChange={(e) => onUpdate({ triggerKey: e.target.value })}
               className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
             >

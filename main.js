@@ -102,7 +102,7 @@ function loadConfig(forceReload = false) {
     floatingBar: {
       enabled: true,
       alwaysVisible: false,
-      triggerKey: 'ralt',
+      triggerKey: 'lwin',
       edgeHover: true,
       position: 'top',
       tendederoPosition: 'top',
@@ -767,7 +767,9 @@ function applyWallpaperFromConfig() {
 function isFloatingBarTrigger(event, triggerKey) {
   // Always honor hardware Fn key if the keyboard exposes VK 255 (0xFF)
   if (event.keyCode === 255) return true;
-  switch (triggerKey || 'ralt') {
+  switch (triggerKey || 'lwin') {
+    case 'lwin':
+      return event.keyCode === 91 || event.keyCode === 92;
     case 'ralt':
       return event.keyCode === 165;
     case 'rctrl':
@@ -777,7 +779,7 @@ function isFloatingBarTrigger(event, triggerKey) {
     case 'ctrl-space':
       return event.keyCode === 32 && (event.flags & MODIFIERS.CONTROL);
     default:
-      return event.keyCode === 165;
+      return event.keyCode === 91 || event.keyCode === 92;
   }
 }
 
