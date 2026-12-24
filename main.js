@@ -1,8 +1,9 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage } = require('electron');
 const path = require('path');
-const { spawn, exec, execFile } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
-const { getTopProcesses, killProcessSafe } = require('./lib/process-manager');
+const { getTopProcesses, killProcessSafe, formatBytesPerSec } = require('./lib/process-manager');
+const { createMetricsCollector } = require('./lib/windows-metrics');
 const {
   isValidVideoFile,
   sanitizeWallpaperConfig,
@@ -10,25 +11,14 @@ const {
   downloadCatalogItem,
   deleteCatalogItem,
 } = require('./lib/wallpaper-catalog');
-const {
-  sanitizeTrackpadGesturesConfig,
-  buildTrackpadHandlerArgs,
-} = require('./lib/trackpad-gestures');
 
-// Disable GPU acceleration to fix black screen issues on some Macs
-app.disableHardwareAcceleration();
-
-let mainWindow;
+let mainWindow = null;
 let popoverWindow = null;
-let tray;
-let nativeHelper;
-let barHelper = null;
-let barStdoutBuffer = '';
-let barRestartAttempts = 0;
-let barStartedAt = 0;
-let barRestartTimer = null;
-let wallpaperHelper = null;
-let wallpaperStdoutBuffer = '';
+let wallpaperWindow = null;
+let tray = null;
+let nativeHelper = null;
+let nativeStdoutBuffer = '';
+let metricsTimer = null;
 let wallpaperStatus = { status: 'stopped', reason: 'manual', message: '' };
 const wallpapersDir = path.join(app.getPath('userData'), 'wallpapers');
 let cachedConfig = null;
@@ -40,9 +30,9 @@ const MAX_NET_HISTORY = 60;
 const APP_NAME = 'MOUSE FIX';
 const configPath = path.join(app.getPath('userData'), 'button-config.json');
 let lastExecutionTime = 0;
-const EXECUTION_COOLDOWN = 1500; // ms
-let lastModifierDownTime = 0; // Timestamp of last modifier key-down, used to gate Copilot detection
-const COPILOT_MODIFIER_GATE_MS = 80; // ms — if a modifier was pressed more recently than this, ignore system-events
+const EXECUTION_COOLDOWN = 500; // ms
+
+const metricsCollector = createMetricsCollector();
 
 // Single Instance Lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -61,33 +51,32 @@ if (!gotTheLock) {
 }
 
 // Interaction Tracking
-const buttonStates = new Map(); // buttonId -> { lastDown, lastUp, clickCount, timer, startX, startY, isDragging }
+const buttonStates = new Map();
 const HOLD_THRESHOLD = 500;
 const DOUBLE_CLICK_DELAY = 300;
 const GESTURE_THRESHOLD = 50;
 
-// Modifier Flags (macOS)
+// Modifier Flags (matching native/nova-handler.ps1)
 const MODIFIERS = {
-  COMMAND: 1048576,
+  COMMAND: 1048576, // Win key
   SHIFT: 131072,
   ALT: 524288,
   CONTROL: 262144,
 };
 
-const VALID_BATTERY_MODES = ['off', 'menubar', 'touchbar', 'both'];
+// Windows pure modifier virtual-key codes (Shift, Ctrl, Alt, Win)
+const SYSTEM_MODIFIER_KEYS = [16, 17, 18, 91, 92, 160, 161, 162, 163, 164, 165];
 
 function loadConfig(forceReload = false) {
   if (cachedConfig && !forceReload) return cachedConfig;
-  
+
   const defaults = {
     invertScroll: false,
     autoStart: false,
     showMenuBarMonitor: true,
-    enableTouchBar: true,
     enableTendedero: true,
-    batteryMode: 'both',
+    batteryMode: 'menubar',
     wallpaper: sanitizeWallpaperConfig({}),
-    trackpadGestures: sanitizeTrackpadGesturesConfig({}),
   };
 
   try {
@@ -95,10 +84,6 @@ function loadConfig(forceReload = false) {
       const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
       cachedConfig = { ...defaults, ...parsed };
       cachedConfig.wallpaper = sanitizeWallpaperConfig(parsed.wallpaper);
-      cachedConfig.trackpadGestures = sanitizeTrackpadGesturesConfig(parsed.trackpadGestures);
-      if (!VALID_BATTERY_MODES.includes(cachedConfig.batteryMode)) {
-        cachedConfig.batteryMode = 'both';
-      }
       return cachedConfig;
     }
   } catch (e) {
@@ -111,25 +96,21 @@ function loadConfig(forceReload = false) {
 function saveConfig(config, overwriteAssignments = false) {
   try {
     const current = { ...loadConfig() };
-    let updated;
-    
     if (overwriteAssignments) {
-      // Remove all existing button/key assignments to allow deletions to persist
       for (const key in current) {
-        if (key.startsWith('mouse-') || 
-            key.startsWith('key-') || 
-            key.startsWith('copilot-button') || 
-            key.startsWith('system-button')) {
+        if (
+          key.startsWith('mouse-') ||
+          key.startsWith('key-') ||
+          key.startsWith('copilot-button') ||
+          key.startsWith('system-button')
+        ) {
           delete current[key];
         }
       }
-      updated = { ...current, ...config };
-    } else {
-      updated = { ...current, ...config };
     }
-    
+    const updated = { ...current, ...config };
     fs.writeFileSync(configPath, JSON.stringify(updated, null, 2));
-    cachedConfig = updated; // Update cache
+    cachedConfig = updated;
   } catch (e) {
     console.error('Error saving config:', e);
   }
@@ -138,57 +119,80 @@ function saveConfig(config, overwriteAssignments = false) {
 function refreshTrayMenu() {
   if (!tray) return;
   const cfg = loadConfig();
-  const batteryMode = VALID_BATTERY_MODES.includes(cfg.batteryMode) ? cfg.batteryMode : 'both';
   const contextMenu = Menu.buildFromTemplate([
-    { label: `Abrir ${APP_NAME}`, click: () => { if (mainWindow) mainWindow.show(); else createWindow(); } },
+    {
+      label: `Abrir ${APP_NAME}`,
+      click: () => {
+        if (mainWindow) mainWindow.show();
+        else createWindow(true);
+      },
+    },
+    {
+      label: 'Monitor de Sistema',
+      click: () => togglePopover({ tab: activePopoverTab, source: 'tray' }),
+    },
     { type: 'separator' },
     {
-      label: 'Monitor Barra Superior',
+      label: 'Monitor en Bandeja',
       type: 'checkbox',
       checked: cfg.showMenuBarMonitor !== false,
-      click: (item) => updateBarSettings({ showMenuBarMonitor: item.checked })
+      click: (item) => updateBarSettings({ showMenuBarMonitor: item.checked }),
     },
     {
-      label: 'Touch Bar (Dock + Monitor)',
-      type: 'checkbox',
-      checked: cfg.enableTouchBar !== false,
-      click: (item) => updateBarSettings({ enableTouchBar: item.checked })
-    },
-    {
-      label: 'Tendedero (Capturas en Soga + Touch Bar)',
+      label: 'Tendedero (Portapapeles)',
       type: 'checkbox',
       checked: cfg.enableTendedero !== false,
-      click: (item) => updateBarSettings({ enableTendedero: item.checked })
+      click: (item) => updateBarSettings({ enableTendedero: item.checked }),
+    },
+    { type: 'separator' },
+    {
+      label: 'Invertir Scroll (Mouse)',
+      type: 'checkbox',
+      checked: cfg.invertScroll,
+      click: (item) => toggleInvertScroll(item.checked),
     },
     {
-      label: 'Batería',
-      submenu: [
-        { label: 'Ambas (Barra + Touch Bar)', type: 'radio', checked: batteryMode === 'both', click: () => updateBarSettings({ batteryMode: 'both' }) },
-        { label: 'Solo Barra Superior', type: 'radio', checked: batteryMode === 'menubar', click: () => updateBarSettings({ batteryMode: 'menubar' }) },
-        { label: 'Solo Touch Bar', type: 'radio', checked: batteryMode === 'touchbar', click: () => updateBarSettings({ batteryMode: 'touchbar' }) },
-        { label: 'Oculta', type: 'radio', checked: batteryMode === 'off', click: () => updateBarSettings({ batteryMode: 'off' }) },
-      ]
+      label: 'Iniciar con Windows',
+      type: 'checkbox',
+      checked: cfg.autoStart,
+      click: (item) => toggleAutoStart(item.checked),
     },
     { type: 'separator' },
-    { label: 'Invertir Scroll', type: 'checkbox', checked: cfg.invertScroll, click: (item) => toggleInvertScroll(item.checked) },
-    { label: 'Cargar al Inicio', type: 'checkbox', checked: cfg.autoStart, click: (item) => toggleAutoStart(item.checked) },
-    { type: 'separator' },
-    { label: 'Salir', click: () => app.quit() }
+    {
+      label: 'Salir',
+      click: () => {
+        app.isQuiting = true;
+        app.quit();
+      },
+    },
   ]);
   tray.setContextMenu(contextMenu);
 }
 
 function createTray() {
-  const iconPath = path.join(__dirname, 'public', 'tray-icon.png'); 
-  if (fs.existsSync(iconPath)) {
-    tray = new Tray(iconPath);
-    tray.setToolTip(APP_NAME);
-    refreshTrayMenu();
-    
-    tray.on('click', () => {
-      if (mainWindow) mainWindow.show();
-    });
-  }
+  const candidates = [
+    path.join(__dirname, 'public', 'tray-icon.png'),
+    path.join(__dirname, 'mousefix.png'),
+  ];
+  const iconPath = candidates.find((p) => fs.existsSync(p));
+  const image = iconPath ? nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 }) : nativeImage.createEmpty();
+
+  tray = new Tray(image);
+  tray.setToolTip(APP_NAME);
+  refreshTrayMenu();
+
+  tray.on('click', () => {
+    togglePopover({ tab: activePopoverTab, source: 'tray' });
+  });
+
+  tray.on('double-click', () => {
+    if (mainWindow) {
+      mainWindow.show();
+      mainWindow.focus();
+    } else {
+      createWindow(true);
+    }
+  });
 }
 
 function toggleAutoStart(enabled) {
@@ -196,14 +200,14 @@ function toggleAutoStart(enabled) {
   app.setLoginItemSettings({
     openAtLogin: enabled,
     path: app.getPath('exe'),
-    args: enabled ? ['--hidden'] : []
+    args: enabled ? ['--hidden'] : [],
   });
   refreshTrayMenu();
 }
 
 function toggleInvertScroll(enabled) {
   saveConfig({ invertScroll: enabled });
-  startNativeHelper(); // Restart helper with new flag
+  sendNativeCommand({ cmd: 'set-invert-scroll', enabled: Boolean(enabled) });
   refreshTrayMenu();
 }
 
@@ -212,40 +216,30 @@ function updateBarSettings(settings) {
   if (typeof settings.showMenuBarMonitor === 'boolean') {
     patch.showMenuBarMonitor = settings.showMenuBarMonitor;
   }
-  if (typeof settings.enableTouchBar === 'boolean') {
-    patch.enableTouchBar = settings.enableTouchBar;
-  }
   if (typeof settings.enableTendedero === 'boolean') {
     patch.enableTendedero = settings.enableTendedero;
   }
-  if (typeof settings.batteryMode === 'string' && VALID_BATTERY_MODES.includes(settings.batteryMode)) {
+  if (typeof settings.batteryMode === 'string') {
     patch.batteryMode = settings.batteryMode;
   }
   saveConfig(patch);
   const updated = loadConfig();
-  const batteryMode = VALID_BATTERY_MODES.includes(updated.batteryMode) ? updated.batteryMode : 'both';
-  sendBarCommand({
-    cmd: 'config',
-    showMenuBar: updated.showMenuBarMonitor !== false,
-    enableTouchBar: updated.enableTouchBar !== false,
-    enableTendedero: updated.enableTendedero !== false,
-    batteryMode,
-  });
-  refreshTrayMenu();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('bar-settings-updated', {
       showMenuBarMonitor: updated.showMenuBarMonitor !== false,
-      enableTouchBar: updated.enableTouchBar !== false,
       enableTendedero: updated.enableTendedero !== false,
-      batteryMode,
+      batteryMode: updated.batteryMode,
     });
   }
-  return updated;
+  refreshTrayMenu();
 }
 
-function createWindow(showOnReady = true) {
+function createWindow(showOnReady = false) {
   if (mainWindow) {
-    mainWindow.show();
+    if (showOnReady) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
     return;
   }
 
@@ -253,11 +247,11 @@ function createWindow(showOnReady = true) {
     width: 1000,
     height: 850,
     show: false,
-    frame: true, 
-    transparent: false, 
+    frame: true,
+    transparent: false,
     backgroundColor: '#0a0a0a',
     title: APP_NAME,
-    icon: path.join(__dirname, 'icon.icns'),
+    icon: path.join(__dirname, 'mousefix.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -288,40 +282,49 @@ function createWindow(showOnReady = true) {
   });
 }
 
-function executeAction(action) {
-  if (!action) return;
-  
-  const now = Date.now();
-  if (now - lastExecutionTime < EXECUTION_COOLDOWN) {
-    console.log('Acción bloqueada por cooldown (prevención de repetición)');
+function sendNativeCommand(payload) {
+  if (!nativeHelper || nativeHelper.killed || !nativeHelper.stdin || nativeHelper.stdin.destroyed) {
     return;
   }
-  
+  try {
+    nativeHelper.stdin.write(`${JSON.stringify(payload)}\n`);
+  } catch (e) {
+    console.error('Error writing to nova-handler stdin:', e);
+  }
+}
+
+function executeAction(action) {
+  if (!action) return;
+
+  const now = Date.now();
+  if (now - lastExecutionTime < EXECUTION_COOLDOWN) {
+    return;
+  }
   lastExecutionTime = now;
-  console.log('Ejecutando:', action.type, action.value);
 
   switch (action.type) {
     case 'open-app':
       if (action.value) {
-        // Usar ruta absoluta y spawn para máxima velocidad
-        const child = spawn('/usr/bin/open', ['-a', action.value], {
-          detached: true,
-          stdio: 'ignore'
-        });
-        child.unref();
+        shell.openPath(action.value);
       }
       break;
     case 'shortcut':
-      handleShortcutAction(action);
+      if (action.keyCode) {
+        sendNativeCommand({
+          cmd: 'send-key',
+          keyCode: action.keyCode,
+          modifiers: action.modifiers || [],
+        });
+      }
       break;
     case 'browser-back':
-      exec(`osascript -e 'tell application "System Events" to keystroke "[" using command down'`);
+      sendNativeCommand({ cmd: 'send-key', keyCode: 0x25, modifiers: ['alt'] });
       break;
     case 'browser-forward':
-      exec(`osascript -e 'tell application "System Events" to keystroke "]" using command down'`);
+      sendNativeCommand({ cmd: 'send-key', keyCode: 0x27, modifiers: ['alt'] });
       break;
     case 'close-window':
-      exec(`osascript -e 'tell application "System Events" to keystroke "w" using command down'`);
+      sendNativeCommand({ cmd: 'send-key', keyCode: 0x57, modifiers: ['ctrl'] });
       break;
     case 'system':
       handleSystemAction(action.value);
@@ -334,137 +337,86 @@ function executeAction(action) {
   }
 }
 
-function handleShortcutAction(action) {
-  if (!action.value && !action.keyCode) return;
-  
-  // Custom recorded shortcut
-  if (action.keyCode) {
-    const rawMods = action.modifiers || [];
-    // Normalize modifier names for AppleScript
-    const mods = rawMods.map(m => {
-      const lower = m.toLowerCase();
-      if (lower === 'cmd' || lower === 'command') return 'command';
-      if (lower === 'shift') return 'shift';
-      if (lower === 'alt' || lower === 'option') return 'option';
-      if (lower === 'ctrl' || lower === 'control') return 'control';
-      return m;
-    });
-
-    let script;
-    if (mods.length > 0) {
-      // Use explicit key down/up to ensure modifiers are held before the key code is triggered
-      const downCommands = mods.map(m => `key down ${m}`).join('\n      ');
-      const upCommands = mods.map(m => `key up ${m}`).reverse().join('\n      ');
-      script = `tell application "System Events"
-      ${downCommands}
-      key code ${action.keyCode}
-      ${upCommands}
-    end tell`;
-    } else {
-      script = `tell application "System Events" to key code ${action.keyCode}`;
-    }
-    exec(`osascript -e '${script}'`);
-  } else {
-    // Legacy keystroke
-    const script = `tell application "System Events" to keystroke "${action.value}"`;
-    exec(`osascript -e '${script}'`);
-  }
-}
-
 function handleSystemAction(value) {
-  const scripts = {
-    'mission-control': "tell application \"System Events\" to key code 126 using control down",
-    'desktop': "tell application \"System Events\" to key code 103",
-    'launchpad': "do shell script \"open -a 'Launchpad'\"",
-    'app-expose': "tell application \"System Events\" to key code 125 using control down",
-    'next-space': "tell application \"System Events\" to key code 124 using control down",
-    'prev-space': "tell application \"System Events\" to key code 123 using control down",
-    'app-switcher': "tell application \"System Events\" to key code 48 using command down",
-    'copy': "tell application \"System Events\" to keystroke \"c\" using command down",
-    'paste': "tell application \"System Events\" to keystroke \"v\" using command down",
-    'mute': "set volume with output muted",
-    'vol-up': "set volume (output volume of (get volume settings) + 5)",
-    'vol-down': "set volume (output volume of (get volume settings) - 5)",
-    'screenshot': "tell application \"System Events\" to key code 21 using {command down, control down, shift down}",
-    'spotlight': "tell application \"System Events\" to key code 49 using command down",
-    'force-quit': "tell application \"System Events\" to key code 53 using {command down, option down}",
-    'apps-folder': "do shell script \"open /Applications\"",
+  const map = {
+    'mission-control': () => sendNativeCommand({ cmd: 'system-action', action: 'task-view' }),
+    desktop: () => sendNativeCommand({ cmd: 'system-action', action: 'show-desktop' }),
+    spotlight: () => sendNativeCommand({ cmd: 'system-action', action: 'search' }),
+    screenshot: () => sendNativeCommand({ cmd: 'system-action', action: 'screenshot' }),
+    mute: () => sendNativeCommand({ cmd: 'system-action', action: 'volume-mute' }),
+    'vol-up': () => sendNativeCommand({ cmd: 'system-action', action: 'volume-up' }),
+    'vol-down': () => sendNativeCommand({ cmd: 'system-action', action: 'volume-down' }),
+    copy: () => sendNativeCommand({ cmd: 'send-key', keyCode: 0x43, modifiers: ['ctrl'] }),
+    paste: () => sendNativeCommand({ cmd: 'send-key', keyCode: 0x56, modifiers: ['ctrl'] }),
+    'app-switcher': () => sendNativeCommand({ cmd: 'send-key', keyCode: 0x09, modifiers: ['alt'] }),
+    'apps-folder': () => {
+      const programsDir = path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+      shell.openPath(programsDir);
+    },
   };
-  
-  if (scripts[value]) {
-    exec(`osascript -e '${scripts[value]}'`);
-  }
+  if (map[value]) map[value]();
 }
 
 function handleInteraction(buttonId, eventType, flags, x, y, isRepeat = false) {
   const now = Date.now();
-  
-  // Ignorar eventos de repetición automática para evitar bucles
   if (isRepeat) return;
-  
-  // Normalizar tipos de evento (teclado -> mouse) para reutilizar lógica
+
   const normalizedType = eventType.replace('key-', 'mouse-');
-  let state = buttonStates.get(buttonId) || { lastDown: 0, lastUp: 0, clickCount: 0, timer: null, startX: 0, startY: 0, isDragging: false };
+  let state = buttonStates.get(buttonId) || {
+    lastDown: 0,
+    lastUp: 0,
+    clickCount: 0,
+    timer: null,
+    startX: 0,
+    startY: 0,
+    isDragging: false,
+  };
 
   if (normalizedType === 'mouse-down') {
     state.lastDown = now;
     state.startX = x;
     state.startY = y;
     state.isDragging = false;
-    
+
     if (state.timer) clearTimeout(state.timer);
-    
+
     state.timer = setTimeout(() => {
       if (!state.isDragging) {
         findAndExecuteAction(buttonId, 'hold', flags);
         state.clickCount = 0;
       }
     }, HOLD_THRESHOLD);
-    
-    // EJECUCIÓN INSTANTÁNEA PARA APPS:
+
     const config = loadConfig();
     let action = config[`${buttonId}:single`] || config[buttonId];
-    
     if (buttonId === 'copilot-button') {
       action = action || config['copilot-button:single'] || config['copilot-button'];
     }
-    
-    console.log(`[Interaction] buttonId: ${buttonId}, action: ${action ? action.name : 'none'}, isRepeat: ${isRepeat}`);
-    
-    if (action && action.type === 'open-app' && !isRepeat) {
-      const startTime = Date.now();
-      console.log(`[Timer] Triggering instant action for ${buttonId}: ${action.name}`);
+
+    if (action && action.type === 'open-app') {
       executeAction(action);
-      const duration = Date.now() - startTime;
-      console.log(`[Timer] Instant execution call took ${duration}ms`);
       state.clickCount = 0;
       if (state.timer) clearTimeout(state.timer);
     }
-    
   } else if (eventType === 'mouse-drag') {
     if (!state.startX) return;
     const dx = x - state.startX;
     const dy = y - state.startY;
-    const dist = Math.sqrt(dx*dx + dy*dy);
-    
+    const dist = Math.sqrt(dx * dx + dy * dy);
+
     if (dist > GESTURE_THRESHOLD) {
       state.isDragging = true;
       if (state.timer) clearTimeout(state.timer);
     }
   } else if (normalizedType === 'mouse-up') {
     if (state.timer) clearTimeout(state.timer);
-    
+
     if (state.isDragging) {
       const dx = x - state.startX;
       const dy = y - state.startY;
-      
-      let direction = '';
-      if (Math.abs(dx) > Math.abs(dy)) {
-        direction = dx > 0 ? 'right' : 'left';
-      } else {
-        direction = dy > 0 ? 'down' : 'up';
-      }
-      
+      const direction =
+        Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
+
       findAndExecuteAction(buttonId, `gest-${direction}`, flags);
       state.isDragging = false;
       state.clickCount = 0;
@@ -472,19 +424,11 @@ function handleInteraction(buttonId, eventType, flags, x, y, isRepeat = false) {
       const duration = now - state.lastDown;
       if (duration < HOLD_THRESHOLD) {
         state.clickCount++;
-        
-        // Si el botón ya disparó una app en el down, el clickCount será 0
-        if (state.clickCount === 0) {
-          buttonStates.set(buttonId, state);
-          return;
-        }
-
         if (state.clickCount === 2) {
           findAndExecuteAction(buttonId, 'double', flags);
           state.clickCount = 0;
         } else {
           state.timer = setTimeout(() => {
-            // Solo disparamos si no es una app (que ya se disparó en el down)
             const config = loadConfig();
             const action = config[`${buttonId}:single`] || config[buttonId];
             if (!action || action.type !== 'open-app') {
@@ -496,73 +440,45 @@ function handleInteraction(buttonId, eventType, flags, x, y, isRepeat = false) {
       }
     }
   }
-  
+
   buttonStates.set(buttonId, state);
 }
 
 function findAndExecuteAction(buttonId, interactionType, flags) {
   const config = loadConfig();
-  
-  let activeModifiers = [];
+  const activeModifiers = [];
   if (flags & MODIFIERS.COMMAND) activeModifiers.push('cmd');
   if (flags & MODIFIERS.SHIFT) activeModifiers.push('shift');
   if (flags & MODIFIERS.ALT) activeModifiers.push('alt');
   if (flags & MODIFIERS.CONTROL) activeModifiers.push('ctrl');
-  
+
   const modifierString = activeModifiers.sort().join('+');
-  
-  // Try matching with modifiers first
   let matchKey = `${buttonId}:${interactionType}:${modifierString}`;
   if (config[matchKey]) {
     executeAction(config[matchKey]);
     return;
   }
-  
-  // Try matching without modifiers
+
   matchKey = `${buttonId}:${interactionType}`;
   if (config[matchKey]) {
     executeAction(config[matchKey]);
     return;
   }
-  
+
   if (interactionType === 'single' && config[buttonId]) {
     executeAction(config[buttonId]);
   }
 }
 
-// Mapa de teclas de sistema que no deben triggerear clics por sí solas
-const SYSTEM_MODIFIER_KEYS = [54, 55, 56, 57, 58, 59, 60, 61, 62, 63];
-
-function executeTrackpadSeek(direction, seconds) {
-  const delta = direction === 'backward' ? -Math.abs(seconds || 5) : Math.abs(seconds || 5);
-  const script = `
-    if application "Spotify" is running then
-      tell application "Spotify"
-        set curPos to player position
-        set nextPos to curPos + (${delta})
-        if nextPos < 0 then set nextPos to 0
-        set player position to nextPos
-      end tell
-    else if application "Music" is running then
-      tell application "Music"
-        set curPos to player position
-        set nextPos to curPos + (${delta})
-        if nextPos < 0 then set nextPos to 0
-        set player position to nextPos
-      end tell
-    end if
-  `;
-  execFile('osascript', ['-e', script], (err) => {
-    if (err) console.error('Trackpad seek error:', err.message);
-  });
-}
-
 function startNativeHelper() {
-  if (nativeHelper) nativeHelper.kill();
+  if (nativeHelper && !nativeHelper.killed) {
+    sendNativeCommand({ cmd: 'exit' });
+    nativeHelper.kill();
+  }
 
-  const helperPath = app.isPackaged 
-    ? path.join(process.resourcesPath, 'nova-handler') 
-    : path.join(__dirname, 'native', 'nova-handler');
+  const helperPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'nova-handler.ps1')
+    : path.join(__dirname, 'native', 'nova-handler.ps1');
 
   if (!fs.existsSync(helperPath)) {
     console.error('Helper no encontrado en:', helperPath);
@@ -570,113 +486,72 @@ function startNativeHelper() {
   }
 
   const config = loadConfig();
-  const args = [
-    ...(config.invertScroll ? ['--invert-scroll'] : []),
-    ...buildTrackpadHandlerArgs(config.trackpadGestures),
-  ];
+  const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helperPath];
+  if (config.invertScroll) args.push('-InvertScroll');
 
-  nativeHelper = spawn(helperPath, args);
-  
+  nativeHelper = spawn('powershell.exe', args, { windowsHide: true });
+
   nativeHelper.stdout.on('data', (data) => {
-    const output = data.toString().trim().split('\n');
-    output.forEach(line => {
-      if (line.startsWith('{')) {
-        try {
-          const event = JSON.parse(line);
-          if (event.type === 'trackpad-seek') {
-            const cfg = loadConfig();
-            executeTrackpadSeek(event.direction, cfg.trackpadGestures?.seekSeconds || 5);
-            return;
-          }
-          const ts = Date.now();
-          console.log('Evento Nativo:', { ...event, _ts: ts }); // Debug log
-          // Identificar el botón de forma robusta
-          let buttonId;
-          if (typeof event.button === 'number') {
-            buttonId = `mouse-${event.button}`;
-          } else if (typeof event.keyCode === 'number') {
-            buttonId = `key-${event.keyCode}`;
-          } else if (event.type === 'system-event') {
-            buttonId = `system-${event.subtype || 0}-${event.data1 || 0}-${event.data2 || 0}`;
-          } else {
-            return; // Evento incompleto
-          }
-          
-          // Registrar cuándo se presionó un modificador puro (para el gate de timing del Copilot)
-          const isModifierKeyDown = SYSTEM_MODIFIER_KEYS.includes(event.keyCode) && event.type === 'key-down';
-          if (isModifierKeyDown) {
-            lastModifierDownTime = Date.now();
-          }
+    nativeStdoutBuffer += data.toString();
+    const lines = nativeStdoutBuffer.split(/\r?\n/);
+    nativeStdoutBuffer = lines.pop() || '';
 
-          // ══════════════════════════════════════════════════════
-          // DETECCIÓN DEFINITIVA: Botón Copilot
-          //
-          // El botón físico envía: Shift (56) → Cmd (55) en ~8ms (velocidad hardware)
-          // La combinación Cmd+Tab manual envía: Cmd (55) → Tab (48), SIN Shift.
-          //
-          // Firma única del Copilot: keyCode 55 (Cmd) con flags que incluyen SHIFT.
-          // Nunca ocurre en Cmd+Tab, Cmd+W, Cmd+C, ni ningún otro atajo normal.
-          // ══════════════════════════════════════════════════════
-          const isF23 = event.keyCode === 114 || event.keyCode === 121;
-          const isCopilotHardware = event.type === 'key-down'
-            && event.keyCode === 55   // Command key
-            && (event.flags & MODIFIERS.COMMAND)  // Command activo
-            && (event.flags & MODIFIERS.SHIFT);   // Shift activo (lo que lo distingue del Cmd+Tab)
-
-          if (isF23 || isCopilotHardware) {
-            console.log(`[Copilot] ✅ Match! keyCode:${event.keyCode} flags:${event.flags}`);
-            buttonId = 'copilot-button';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('{')) continue;
+      try {
+        const event = JSON.parse(line);
+        if (event.type === 'ready' || event.type === 'pong') {
+          if (wallpaperWindow && !wallpaperWindow.isDestroyed()) {
+            attachWallpaperWindow();
           }
+          continue;
+        }
 
-          // Filtrar ruido de keyCode 0 si no es el botón A deliberado
-          // if (event.keyCode === 0 && (event.button === null || event.button === undefined)) return;
+        let buttonId;
+        if (typeof event.button === 'number') {
+          buttonId = `mouse-${event.button}`;
+        } else if (typeof event.keyCode === 'number') {
+          buttonId = `key-${event.keyCode}`;
+        } else {
+          continue;
+        }
 
-          // Ignorar modificadores puros para evitar ruido en la detección
-          const isModifierKey = SYSTEM_MODIFIER_KEYS.includes(event.keyCode);
-          if (buttonId !== 'copilot-button' && (event.button === null || event.button === undefined) && isModifierKey && event.type === 'key-down') {
-            if (mainWindow) mainWindow.webContents.send('native-event', { ...event, buttonId });
-            return;
-          }
+        // Windows Copilot key: VK_F23 (134) with Win+Shift
+        const isCopilot = event.type === 'key-down' && event.keyCode === 134 && (event.flags & MODIFIERS.SHIFT);
+        if (isCopilot) {
+          buttonId = 'copilot-button';
+        }
 
-          
-          // Siempre pasar por handleInteraction para mantener el estado unificado
-          if (event.type === 'system-event') {
-            // Solo simulamos down+up para eventos que no son de ratón (subtype != 0)
-            // Los de ratón suelen venir en pares y es mejor que el usuario mapee el mouse-X directamente
-            if (event.subtype !== 0) {
-              handleInteraction(buttonId, 'key-down', event.flags, event.x, event.y, event.isRepeat);
-              handleInteraction(buttonId, 'key-up', event.flags, event.x, event.y, event.isRepeat);
-            } else {
-              handleInteraction(buttonId, 'key-down', event.flags, event.x, event.y, event.isRepeat);
-            }
-          } else {
-            handleInteraction(buttonId, event.type, event.flags, event.x, event.y, event.isRepeat);
-          }
-
-          if (mainWindow) {
+        const isModifierKey = SYSTEM_MODIFIER_KEYS.includes(event.keyCode);
+        if (buttonId !== 'copilot-button' && event.button === undefined && isModifierKey && event.type === 'key-down') {
+          if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('native-event', { ...event, buttonId });
           }
-        } catch (e) {}
-      }
-    });
-  });
-}
+          continue;
+        }
 
-function sendBarCommand(payload) {
-  if (barHelper && !barHelper.killed && barHelper.stdin && barHelper.stdin.writable) {
-    try {
-      barHelper.stdin.write(`${JSON.stringify(payload)}\n`);
-    } catch (e) {
-      console.error('Error writing to nova-bar stdin:', e);
+        const mappedType = event.type === 'mouse-move' ? 'mouse-drag' : event.type;
+        if (event.type === 'mouse-move') {
+          for (const [activeId, st] of buttonStates.entries()) {
+            if (st.lastDown > st.lastUp) {
+              handleInteraction(activeId, 'mouse-drag', event.flags, event.x, event.y, false);
+            }
+          }
+        } else {
+          handleInteraction(buttonId, mappedType, event.flags, event.x, event.y, event.isRepeat);
+        }
+
+        if (mainWindow && !mainWindow.isDestroyed() && event.type !== 'mouse-move') {
+          mainWindow.webContents.send('native-event', { ...event, buttonId });
+        }
+      } catch (e) {}
     }
-  }
-}
+  });
 
-function getSelfPids() {
-  const pids = [process.pid];
-  if (nativeHelper && nativeHelper.pid) pids.push(nativeHelper.pid);
-  if (barHelper && barHelper.pid) pids.push(barHelper.pid);
-  return pids;
+  nativeHelper.stderr.on('data', (errData) => {
+    console.error('[nova-handler stderr]', errData.toString());
+  });
 }
 
 function createPopoverWindow() {
@@ -685,8 +560,8 @@ function createPopoverWindow() {
   }
 
   popoverWindow = new BrowserWindow({
-    width: 410,
-    height: 520,
+    width: 396,
+    height: 500,
     show: false,
     frame: false,
     transparent: true,
@@ -696,7 +571,6 @@ function createPopoverWindow() {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    alwaysOnTop: true,
     hasShadow: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -706,7 +580,6 @@ function createPopoverWindow() {
     },
   });
 
-  popoverWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   popoverWindow.setAlwaysOnTop(true, 'pop-up-menu');
 
   if (!app.isPackaged) {
@@ -729,7 +602,7 @@ function createPopoverWindow() {
   return popoverWindow;
 }
 
-function togglePopover({ tab = 'cpu', source = 'menubar', x, y } = {}) {
+function togglePopover({ tab = 'cpu' } = {}) {
   const win = createPopoverWindow();
   const validTab = ['cpu', 'ram', 'net', 'battery'].includes(tab) ? tab : 'cpu';
 
@@ -738,28 +611,18 @@ function togglePopover({ tab = 'cpu', source = 'menubar', x, y } = {}) {
     return;
   }
 
-  // Prevent click-on-status-item blur-then-reopen flicker
   if (!win.isVisible() && Date.now() - lastPopoverBlurTime < 180 && activePopoverTab === validTab) {
     return;
   }
 
-  const [winWidth] = win.getSize();
-  let targetDisplay;
-  let winX;
-  let winY;
+  const [winWidth, winHeight] = win.getSize();
+  const cursor = screen.getCursorScreenPoint();
+  const targetDisplay = screen.getDisplayNearestPoint(cursor);
+  const wa = targetDisplay.workArea;
 
-  if (source === 'menubar' && typeof x === 'number' && typeof y === 'number') {
-    targetDisplay = screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) });
-    const wa = targetDisplay.workArea;
-    winX = Math.max(wa.x + 8, Math.min(Math.round(x - winWidth / 2), wa.x + wa.width - winWidth - 8));
-    winY = wa.y + 6;
-  } else {
-    const cursor = screen.getCursorScreenPoint();
-    targetDisplay = screen.getDisplayNearestPoint(cursor);
-    const wa = targetDisplay.workArea;
-    winX = Math.round(wa.x + (wa.width - winWidth) / 2);
-    winY = wa.y + 12;
-  }
+  // Position near bottom-right above Windows taskbar
+  const winX = Math.max(wa.x + 8, wa.x + wa.width - winWidth - 12);
+  const winY = Math.max(wa.y + 8, wa.y + wa.height - winHeight - 12);
 
   activePopoverTab = validTab;
   win.setPosition(winX, winY, false);
@@ -771,190 +634,175 @@ function togglePopover({ tab = 'cpu', source = 'menubar', x, y } = {}) {
   win.focus();
 }
 
-function startBarHelper() {
-  if (barRestartTimer) {
-    clearTimeout(barRestartTimer);
-    barRestartTimer = null;
-  }
-  if (barHelper && !barHelper.killed) {
-    sendBarCommand({ cmd: 'quit' });
-    barHelper.kill();
-    barHelper = null;
-  }
+function startMetricsLoop() {
+  if (metricsTimer) clearInterval(metricsTimer);
+  const tick = async () => {
+    try {
+      const m = await metricsCollector.collect();
+      latestMetrics = m;
+      networkHistory.push({
+        ts: Date.now(),
+        downBps: m.downBps || 0,
+        upBps: m.upBps || 0,
+      });
+      if (networkHistory.length > MAX_NET_HISTORY) {
+        networkHistory.shift();
+      }
 
-  const barPath = app.isPackaged
-    ? path.join(process.resourcesPath, 'nova-bar')
-    : path.join(__dirname, 'native', 'nova-bar');
+      if (tray && loadConfig().showMenuBarMonitor !== false) {
+        const batText = typeof m.batteryPct === 'number' ? ` | Bat ${m.batteryPct}%` : '';
+        tray.setToolTip(
+          `${APP_NAME}\nCPU ${m.cpuPct}% | RAM ${m.ramPct}%\n↓ ${formatBytesPerSec(m.downBps)} ↑ ${formatBytesPerSec(m.upBps)}${batText}`
+        );
+      } else if (tray) {
+        tray.setToolTip(APP_NAME);
+      }
 
-  if (!fs.existsSync(barPath)) {
-    console.error('nova-bar helper no encontrado en:', barPath);
+      if (popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible()) {
+        popoverWindow.webContents.send('metrics-update', {
+          latest: latestMetrics,
+          history: networkHistory,
+        });
+      }
+    } catch {}
+  };
+  tick();
+  metricsTimer = setInterval(tick, 1000);
+}
+
+// ─── WebView / Electron Video Wallpaper (WorkerW) ─────────────────────────────
+function emitWallpaperStatus(next) {
+  wallpaperStatus = next;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('wallpaper-status', wallpaperStatus);
+  }
+}
+
+function attachWallpaperWindow() {
+  if (!wallpaperWindow || wallpaperWindow.isDestroyed()) return;
+  try {
+    const buf = wallpaperWindow.getNativeWindowHandle();
+    const hwnd = buf.length >= 8 ? Number(buf.readBigUInt64LE(0)) : buf.readUInt32LE(0);
+    sendNativeCommand({ cmd: 'attach-wallpaper', hwnd });
+  } catch (e) {
+    console.error('Error attaching wallpaper HWND:', e);
+  }
+}
+
+function stopWallpaperWindow() {
+  if (wallpaperWindow && !wallpaperWindow.isDestroyed()) {
+    try {
+      const buf = wallpaperWindow.getNativeWindowHandle();
+      const hwnd = buf.length >= 8 ? Number(buf.readBigUInt64LE(0)) : buf.readUInt32LE(0);
+      sendNativeCommand({ cmd: 'detach-wallpaper', hwnd });
+    } catch {}
+    wallpaperWindow.destroy();
+  }
+  wallpaperWindow = null;
+  emitWallpaperStatus({ status: 'stopped', reason: 'manual', message: '' });
+}
+
+function applyWallpaperFromConfig() {
+  const wp = sanitizeWallpaperConfig(loadConfig().wallpaper);
+  if (!wp.enabled || !wp.videoPath) {
+    stopWallpaperWindow();
+    return;
+  }
+  if (!fs.existsSync(wp.videoPath) || !isValidVideoFile(wp.videoPath)) {
+    emitWallpaperStatus({
+      status: 'error',
+      reason: 'file_error',
+      message: 'El archivo de video no existe o no es compatible.',
+    });
     return;
   }
 
-  const config = loadConfig();
-  const batteryMode = VALID_BATTERY_MODES.includes(config.batteryMode) ? config.batteryMode : 'both';
-  const args = [
-    `--menu-bar=${config.showMenuBarMonitor !== false}`,
-    `--touch-bar=${config.enableTouchBar !== false}`,
-    `--tendedero=${config.enableTendedero !== false}`,
-    `--battery-mode=${batteryMode}`,
-  ];
+  const primary = screen.getPrimaryDisplay().bounds;
+  if (!wallpaperWindow || wallpaperWindow.isDestroyed()) {
+    wallpaperWindow = new BrowserWindow({
+      x: primary.x,
+      y: primary.y,
+      width: primary.width,
+      height: primary.height,
+      frame: false,
+      transparent: false,
+      skipTaskbar: true,
+      focusable: false,
+      resizable: false,
+      movable: false,
+      show: false,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        webSecurity: false,
+      },
+    });
+    wallpaperWindow.setIgnoreMouseEvents(true);
+    wallpaperWindow.once('ready-to-show', () => {
+      if (!wallpaperWindow || wallpaperWindow.isDestroyed()) return;
+      wallpaperWindow.showInactive();
+      attachWallpaperWindow();
+      emitWallpaperStatus({ status: 'playing', reason: 'playing', message: '' });
+    });
+  }
 
-  barStartedAt = Date.now();
-  barStdoutBuffer = '';
-  barHelper = spawn(barPath, args);
-
-  barHelper.stdout.on('data', (chunk) => {
-    barStdoutBuffer += chunk.toString();
-    const lines = barStdoutBuffer.split('\n');
-    barStdoutBuffer = lines.pop() || '';
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line.startsWith('{')) continue;
-      try {
-        const msg = JSON.parse(line);
-        if (msg.type === 'metrics') {
-          latestMetrics = msg;
-          networkHistory.push({
-            downBps: msg.downBps || 0,
-            upBps: msg.upBps || 0,
-            ts: Date.now(),
-          });
-          if (networkHistory.length > MAX_NET_HISTORY) {
-            networkHistory.shift();
-          }
-          if (popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible()) {
-            popoverWindow.webContents.send('metrics-update', {
-              latest: latestMetrics,
-              history: networkHistory,
-            });
-          }
-        } else if (msg.type === 'toggle-popover') {
-          togglePopover(msg);
-        }
-      } catch (e) {
-        console.error('Error parsing nova-bar output:', e);
-      }
-    }
-  });
-
-  barHelper.stderr.on('data', (errData) => {
-    console.error('[nova-bar stderr]', errData.toString());
-  });
-
-  barHelper.on('exit', (code) => {
-    barHelper = null;
-    if (app.isQuiting) return;
-
-    if (Date.now() - barStartedAt > 30000) {
-      barRestartAttempts = 0;
-    }
-
-    if (barRestartAttempts < 5) {
-      barRestartAttempts += 1;
-      const delay = Math.min(5000, 500 * barRestartAttempts);
-      console.warn(`nova-bar exited (code ${code}), restarting in ${delay}ms (attempt ${barRestartAttempts})`);
-      barRestartTimer = setTimeout(() => {
-        if (!app.isQuiting) startBarHelper();
-      }, delay);
-    } else {
-      console.error('nova-bar exceeded max restart attempts.');
-    }
+  const htmlPath = path.join(__dirname, 'wallpaper.html');
+  wallpaperWindow.loadFile(htmlPath, {
+    query: { video: wp.videoPath, gravity: wp.gravity || 'cover' },
   });
 }
 
+// ─── App Lifecycle ────────────────────────────────────────────────────────────
 app.whenReady().then(() => {
-  const loginItemSettings = app.getLoginItemSettings();
-  const wasOpenedAtLogin = process.platform === 'darwin' && loginItemSettings.wasOpenedAtLogin;
   const hasHiddenFlag = process.argv.includes('--hidden');
-  
-  const shouldStartHidden = wasOpenedAtLogin || hasHiddenFlag;
-  
-  createWindow(!shouldStartHidden);
+  createWindow(!hasHiddenFlag);
   createPopoverWindow();
   startNativeHelper();
-  startBarHelper();
+  startMetricsLoop();
   applyWallpaperFromConfig();
   createTray();
 });
 
 app.on('activate', () => {
-  if (mainWindow === null) {
-    createWindow(true);
-  } else {
-    mainWindow.show();
-  }
+  if (!mainWindow) createWindow(true);
+  else mainWindow.show();
 });
 
 app.on('before-quit', () => {
   app.isQuiting = true;
-  if (barRestartTimer) {
-    clearTimeout(barRestartTimer);
-    barRestartTimer = null;
-  }
+  if (metricsTimer) clearInterval(metricsTimer);
   if (popoverWindow && !popoverWindow.isDestroyed()) {
     popoverWindow.destroy();
     popoverWindow = null;
   }
+  stopWallpaperWindow();
   if (nativeHelper && !nativeHelper.killed) {
-    nativeHelper.kill();
-  }
-  if (barHelper && !barHelper.killed) {
-    const helperRef = barHelper;
-    sendBarCommand({ cmd: 'quit' });
+    sendNativeCommand({ cmd: 'exit' });
     setTimeout(() => {
-      if (helperRef && !helperRef.killed) {
-        helperRef.kill('SIGKILL');
-      }
-    }, 300);
-  }
-  if (wallpaperHelper && !wallpaperHelper.killed) {
-    const wpRef = wallpaperHelper;
-    sendWallpaperCommand({ cmd: 'quit' });
-    setTimeout(() => {
-      if (wpRef && !wpRef.killed) {
-        wpRef.kill('SIGKILL');
-      }
-    }, 300);
+      if (nativeHelper && !nativeHelper.killed) nativeHelper.kill();
+    }, 250);
   }
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  // Keep running in Windows System Tray unless explicitly quitting
 });
 
+// ─── IPC Handlers ─────────────────────────────────────────────────────────────
 ipcMain.handle('get-app-status', () => {
   const config = loadConfig();
-  return { 
-    status: 'ready', 
-    version: '1.5.0', 
-    config, 
-    appName: APP_NAME,
+  return {
+    platform: 'win32',
+    isTrusted: true,
     invertScroll: config.invertScroll,
     autoStart: config.autoStart,
     showMenuBarMonitor: config.showMenuBarMonitor !== false,
-    enableTouchBar: config.enableTouchBar !== false,
     enableTendedero: config.enableTendedero !== false,
-    batteryMode: VALID_BATTERY_MODES.includes(config.batteryMode) ? config.batteryMode : 'both',
-    trackpadGestures: sanitizeTrackpadGesturesConfig(config.trackpadGestures),
+    batteryMode: config.batteryMode || 'menubar',
+    buttonConfig: config,
+    wallpaper: sanitizeWallpaperConfig(config.wallpaper),
+    wallpaperStatus,
   };
-});
-
-ipcMain.handle('set-trackpad-gestures', (event, settings) => {
-  const current = loadConfig().trackpadGestures || {};
-  const merged = {
-    ...current,
-    ...(settings || {}),
-    edges: {
-      ...(current.edges || {}),
-      ...((settings && settings.edges) || {}),
-    },
-  };
-  const trackpadGestures = sanitizeTrackpadGesturesConfig(merged);
-  saveConfig({ trackpadGestures });
-  startNativeHelper();
-  return { success: true, trackpadGestures };
 });
 
 ipcMain.handle('save-button-config', (event, config) => {
@@ -973,203 +821,41 @@ ipcMain.handle('set-auto-start', (event, enabled) => {
 });
 
 ipcMain.handle('set-bar-settings', (event, settings) => {
-  const updated = updateBarSettings(settings || {});
+  updateBarSettings(settings || {});
+  const updated = loadConfig();
   return {
     success: true,
     showMenuBarMonitor: updated.showMenuBarMonitor !== false,
-    enableTouchBar: updated.enableTouchBar !== false,
     enableTendedero: updated.enableTendedero !== false,
-    batteryMode: VALID_BATTERY_MODES.includes(updated.batteryMode) ? updated.batteryMode : 'both',
+    batteryMode: updated.batteryMode,
   };
 });
 
-ipcMain.handle('get-system-metrics', () => {
-  return {
-    latest: latestMetrics,
-    history: networkHistory,
-  };
-});
+ipcMain.handle('get-system-metrics', () => ({
+  latest: latestMetrics,
+  history: networkHistory,
+}));
 
 ipcMain.handle('get-processes', async (event, { sortBy = 'cpu', limit = 25 } = {}) => {
   try {
-    const processes = await getTopProcesses(sortBy, limit, { selfPids: getSelfPids() });
+    const selfPids = [process.pid, nativeHelper?.pid].filter(Boolean);
+    const processes = await getTopProcesses(sortBy, limit, { selfPids });
     return { ok: true, processes };
-  } catch (e) {
-    return { ok: false, error: e.message || 'Error al listar procesos', processes: [] };
+  } catch (err) {
+    return { ok: false, error: err.message || 'No se pudieron obtener los procesos.' };
   }
 });
 
 ipcMain.handle('kill-process', async (event, { pid, signal = 'SIGTERM' } = {}) => {
-  return killProcessSafe(pid, signal, { selfPids: getSelfPids() });
-});
-
-ipcMain.handle('check-pock-status', () => {
-  return new Promise((resolve) => {
-    execFile('/usr/bin/pgrep', ['-x', 'Pock'], (err) => {
-      resolve({ running: !err });
-    });
-  });
-});
-
-ipcMain.handle('quit-pock', () => {
-  return new Promise((resolve) => {
-    execFile('/usr/bin/osascript', ['-e', 'tell application "Pock" to quit'], (err) => {
-      const finish = () => {
-        setTimeout(() => {
-          sendBarCommand({ cmd: 'touchbar-present' });
-          resolve({ success: true });
-        }, 400);
-      };
-      if (err) {
-        execFile('/usr/bin/pkill', ['-x', 'Pock'], () => finish());
-      } else {
-        finish();
-      }
-    });
-  });
-});
-
-ipcMain.handle('check-tendedero-status', () => {
-  return new Promise((resolve) => {
-    execFile('/usr/bin/pgrep', ['-x', 'Tendedero'], (err) => {
-      resolve({ running: !err });
-    });
-  });
-});
-
-ipcMain.handle('quit-tendedero', () => {
-  return new Promise((resolve) => {
-    execFile('/usr/bin/osascript', ['-e', 'tell application "Tendedero" to quit'], (err) => {
-      const finish = () => resolve({ success: true });
-      if (err) {
-        execFile('/usr/bin/pkill', ['-x', 'Tendedero'], () => finish());
-      } else {
-        setTimeout(finish, 300);
-      }
-    });
-  });
+  const selfPids = [process.pid, nativeHelper?.pid].filter(Boolean);
+  return killProcessSafe(pid, signal, { selfPids });
 });
 
 ipcMain.on('hide-popover', () => {
-  if (popoverWindow && !popoverWindow.isDestroyed()) {
+  if (popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible()) {
     popoverWindow.hide();
   }
 });
-
-ipcMain.handle('open-mac-sai', () => {
-  const child = spawn('/usr/bin/open', ['-a', 'Mac Sai'], {
-    detached: true,
-    stdio: 'ignore',
-  });
-  child.unref();
-  if (popoverWindow && !popoverWindow.isDestroyed()) {
-    popoverWindow.hide();
-  }
-  return { success: true };
-});
-
-
-function emitWallpaperStatus(nextStatus) {
-  wallpaperStatus = nextStatus;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('wallpaper-status', wallpaperStatus);
-  }
-}
-
-function sendWallpaperCommand(payload) {
-  if (!wallpaperHelper || wallpaperHelper.killed || !wallpaperHelper.stdin.writable) {
-    return false;
-  }
-  try {
-    wallpaperHelper.stdin.write(JSON.stringify(payload) + '\n');
-    return true;
-  } catch (e) {
-    console.error('Error writing to nova-wallpaper stdin:', e);
-    return false;
-  }
-}
-
-function startWallpaperHelper() {
-  if (wallpaperHelper && !wallpaperHelper.killed) return true;
-
-  const wpPath = app.isPackaged
-    ? path.join(process.resourcesPath, 'nova-wallpaper')
-    : path.join(__dirname, 'native', 'nova-wallpaper');
-
-  if (!fs.existsSync(wpPath)) {
-    console.error('nova-wallpaper helper no encontrado en:', wpPath);
-    emitWallpaperStatus({ status: 'error', reason: 'file_error', message: 'Helper nova-wallpaper no encontrado' });
-    return false;
-  }
-
-  wallpaperStdoutBuffer = '';
-  wallpaperHelper = spawn(wpPath, []);
-
-  wallpaperHelper.stdout.on('data', (chunk) => {
-    wallpaperStdoutBuffer += chunk.toString();
-    const lines = wallpaperStdoutBuffer.split('\n');
-    wallpaperStdoutBuffer = lines.pop() || '';
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line.startsWith('{')) continue;
-      try {
-        const msg = JSON.parse(line);
-        if (msg.type === 'status') {
-          emitWallpaperStatus({
-            status: msg.status || 'stopped',
-            reason: msg.reason || 'ok',
-            message: msg.message || '',
-          });
-        }
-      } catch (e) {
-        console.error('Error parsing nova-wallpaper output:', e);
-      }
-    }
-  });
-
-  wallpaperHelper.stderr.on('data', (errData) => {
-    console.error('[nova-wallpaper stderr]', errData.toString());
-  });
-
-  wallpaperHelper.on('exit', () => {
-    wallpaperHelper = null;
-    if (!app.isQuiting) {
-      emitWallpaperStatus({ status: 'stopped', reason: 'manual', message: '' });
-    }
-  });
-
-  return true;
-}
-
-function stopWallpaperHelper() {
-  if (wallpaperHelper && !wallpaperHelper.killed) {
-    sendWallpaperCommand({ cmd: 'stop' });
-  }
-  emitWallpaperStatus({ status: 'stopped', reason: 'manual', message: '' });
-}
-
-function applyWallpaperFromConfig() {
-  const wp = sanitizeWallpaperConfig(loadConfig().wallpaper);
-  if (!wp.enabled || !wp.videoPath) {
-    stopWallpaperHelper();
-    return;
-  }
-  if (!fs.existsSync(wp.videoPath) || !isValidVideoFile(wp.videoPath)) {
-    emitWallpaperStatus({
-      status: 'error',
-      reason: 'file_error',
-      message: 'El archivo de video no existe o no es compatible.',
-    });
-    return;
-  }
-  if (!startWallpaperHelper()) return;
-  sendWallpaperCommand({
-    cmd: 'set_video',
-    path: wp.videoPath,
-    gravity: wp.gravity,
-    smartPause: wp.smartPause,
-  });
-}
 
 ipcMain.handle('get-wallpaper-state', () => {
   const wp = sanitizeWallpaperConfig(loadConfig().wallpaper);
@@ -1180,7 +866,7 @@ ipcMain.handle('select-local-wallpaper', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Elegir video de fondo de pantalla',
     properties: ['openFile'],
-    filters: [{ name: 'Videos compatibles', extensions: ['mp4', 'mov', 'm4v'] }],
+    filters: [{ name: 'Videos compatibles', extensions: ['mp4', 'mov', 'm4v', 'webm'] }],
   });
   if (result.canceled || !result.filePaths.length) {
     return { canceled: true, config: sanitizeWallpaperConfig(loadConfig().wallpaper) };
@@ -1204,29 +890,11 @@ ipcMain.handle('set-wallpaper-config', (event, partial = {}) => {
   const current = sanitizeWallpaperConfig(loadConfig().wallpaper);
   const next = sanitizeWallpaperConfig({ ...current, ...(partial || {}) });
   saveConfig({ wallpaper: next });
-
-  const onlyOptionsChanged =
-    next.enabled &&
-    current.enabled &&
-    next.videoPath === current.videoPath &&
-    wallpaperHelper &&
-    !wallpaperHelper.killed;
-
-  if (onlyOptionsChanged) {
-    sendWallpaperCommand({
-      cmd: 'set_options',
-      gravity: next.gravity,
-      smartPause: next.smartPause,
-    });
-  } else {
-    applyWallpaperFromConfig();
-  }
+  applyWallpaperFromConfig();
   return { config: next, status: wallpaperStatus };
 });
 
-ipcMain.handle('get-wallpaper-catalog', () => {
-  return getCatalogWithStatus(wallpapersDir);
-});
+ipcMain.handle('get-wallpaper-catalog', () => getCatalogWithStatus(wallpapersDir));
 
 ipcMain.handle('download-catalog-wallpaper', async (event, { id, applyAfter = true } = {}) => {
   const res = await downloadCatalogItem(id, wallpapersDir, {
@@ -1266,7 +934,7 @@ ipcMain.handle('delete-catalog-wallpaper', (event, id) => {
       activeCatalogId: '',
     });
     saveConfig({ wallpaper: next });
-    stopWallpaperHelper();
+    stopWallpaperWindow();
   }
   const res = deleteCatalogItem(id, wallpapersDir);
   return {
@@ -1277,29 +945,40 @@ ipcMain.handle('delete-catalog-wallpaper', (event, id) => {
   };
 });
 
+function scanStartMenuShortcuts(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        scanStartMenuShortcuts(fullPath, out);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.lnk')) {
+        out.push({
+          name: path.basename(entry.name, '.lnk'),
+          path: fullPath,
+        });
+      }
+    }
+  } catch {}
+  return out;
+}
+
 ipcMain.handle('list-apps', async () => {
-  return new Promise((resolve) => {
-    const cmd = "find /Applications -maxdepth 2 -name '*.app' | head -n 100";
-    exec(cmd, (err, stdout) => {
-      if (err) return resolve([]);
-      const apps = stdout.split('\n')
-        .filter(p => p.trim())
-        .map(p => ({
-          name: path.basename(p, '.app'),
-          path: p
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      resolve(apps);
-    });
-  });
+  const dirs = [
+    path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+    path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+  ];
+  const seen = new Map();
+  for (const d of dirs) {
+    for (const item of scanStartMenuShortcuts(d)) {
+      if (!seen.has(item.name)) seen.set(item.name, item);
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 150);
 });
 
 ipcMain.on('close-window', () => {
-  mainWindow.hide();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.hide();
+  }
 });
-
-ipcMain.handle('open-accessibility-settings', () => {
-  exec('open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"');
-  return { success: true };
-});
-

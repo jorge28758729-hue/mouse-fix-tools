@@ -6,7 +6,6 @@ import {
   Camera, Activity, AlertTriangle, Layers, BatteryCharging, Film, Hand
 } from 'lucide-react';
 import WallpaperTab from './components/WallpaperTab';
-import TrackpadTab from './components/TrackpadTab';
 
 function extractButtonBindings(config) {
   if (!config || typeof config !== 'object') return {};
@@ -78,22 +77,10 @@ const App = () => {
   const [status, setStatus] = useState('Verificando...');
   const [appName, setAppName] = useState('MOUSE FIX');
   const [invertScroll, setInvertScroll] = useState(false);
-  const [trackpadGestures, setTrackpadGestures] = useState({
-    enabled: true,
-    edgeWidth: 0.12,
-    sensitivity: 1.0,
-    seekSeconds: 5,
-    edges: { right: true, left: true, top: true, bottom: true },
-  });
   const [autoStart, setAutoStart] = useState(false);
   const [showMenuBarMonitor, setShowMenuBarMonitor] = useState(true);
-  const [enableTouchBar, setEnableTouchBar] = useState(true);
   const [enableTendedero, setEnableTendedero] = useState(true);
-  const [batteryMode, setBatteryMode] = useState('both');
-  const [pockRunning, setPockRunning] = useState(false);
-  const [isQuittingPock, setIsQuittingPock] = useState(false);
-  const [tendederoRunning, setTendederoRunning] = useState(false);
-  const [isQuittingTendedero, setIsQuittingTendedero] = useState(false);
+  const [batteryMode, setBatteryMode] = useState('menubar');
   
   // Modal State
   const [showConfig, setShowConfig] = useState(false);
@@ -123,31 +110,13 @@ const App = () => {
         setInvertScroll(res.invertScroll || false);
         setAutoStart(res.autoStart || false);
         setShowMenuBarMonitor(res.showMenuBarMonitor !== false);
-        setEnableTouchBar(res.enableTouchBar !== false);
         setEnableTendedero(res.enableTendedero !== false);
-        setBatteryMode(res.batteryMode || 'both');
-        if (res.trackpadGestures) {
-          setTrackpadGestures(res.trackpadGestures);
-        }
+        setBatteryMode(res.batteryMode || 'menubar');
       });
-
-      const refreshExternalApps = () => {
-        window.electronAPI.checkPockStatus?.().then((res) => {
-          setPockRunning(Boolean(res?.running));
-        });
-        window.electronAPI.checkTendederoStatus?.().then((res) => {
-          setTendederoRunning(Boolean(res?.running));
-        });
-      };
-      refreshExternalApps();
-      window.addEventListener('focus', refreshExternalApps);
 
       const offBarSettings = window.electronAPI.onBarSettingsUpdated?.((settings) => {
         if (typeof settings?.showMenuBarMonitor === 'boolean') {
           setShowMenuBarMonitor(settings.showMenuBarMonitor);
-        }
-        if (typeof settings?.enableTouchBar === 'boolean') {
-          setEnableTouchBar(settings.enableTouchBar);
         }
         if (typeof settings?.enableTendedero === 'boolean') {
           setEnableTendedero(settings.enableTendedero);
@@ -155,7 +124,6 @@ const App = () => {
         if (typeof settings?.batteryMode === 'string') {
           setBatteryMode(settings.batteryMode);
         }
-        refreshExternalApps();
       });
 
       let lastPhysicalEventTime = 0;
@@ -424,44 +392,12 @@ const App = () => {
             <Film size={14} />
             Fondo de Video
           </button>
-          <button
-            onClick={() => setActiveSection('trackpad')}
-            className={`px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
-              activeSection === 'trackpad'
-                ? 'bg-cyan-600/25 text-cyan-300 border border-cyan-400/30'
-                : 'text-white/50 hover:text-white/80'
-            }`}
-          >
-            <Hand size={14} />
-            Trackpad (Fn)
-          </button>
         </div>
       </div>
 
       {activeSection === 'wallpaper' ? (
         <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
           <WallpaperTab />
-        </main>
-      ) : activeSection === 'trackpad' ? (
-        <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
-          <TrackpadTab
-            config={trackpadGestures}
-            onUpdate={async (partial) => {
-              const next = {
-                ...trackpadGestures,
-                ...partial,
-                edges: {
-                  ...trackpadGestures.edges,
-                  ...(partial.edges || {}),
-                },
-              };
-              setTrackpadGestures(next);
-              const res = await window.electronAPI?.setTrackpadGestures?.(next);
-              if (res?.trackpadGestures) {
-                setTrackpadGestures(res.trackpadGestures);
-              }
-            }}
-          />
         </main>
       ) : (
       <main className="flex-1 overflow-hidden flex flex-col space-y-6 relative z-10 shrink-0">
@@ -511,30 +447,19 @@ const App = () => {
                   <Activity size={20} className="text-cyan-400" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold tracking-tight">Monitor de Sistema & Touch Bar</h3>
-                  <p className="text-[11px] text-white/45">Red (Up/Down), CPU, Memoria y reemplazo nativo de Pock con tus apps del Dock.</p>
+                  <h3 className="text-sm font-bold tracking-tight">Monitor de Sistema (System Tray)</h3>
+                  <p className="text-[11px] text-white/45">Red (Up/Down), CPU, Memoria y Batería desde la bandeja del sistema de Windows.</p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
                 <div className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-xl">
-                  <span className="text-[9px] font-black uppercase text-white/50 tracking-widest">Barra Superior</span>
+                  <span className="text-[9px] font-black uppercase text-white/50 tracking-widest">System Tray</span>
                   <button
                     onClick={() => handleToggleMenuBarMonitor(!showMenuBarMonitor)}
                     className={`w-8 h-4 rounded-full transition-colors relative ${showMenuBarMonitor ? 'bg-cyan-500' : 'bg-white/10'}`}
                   >
                     <motion.div animate={{ x: showMenuBarMonitor ? 18 : 2 }} className="w-3 h-3 bg-white rounded-full mt-0.5" />
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-xl">
-                  <Layers size={12} className="text-emerald-400/70" />
-                  <span className="text-[9px] font-black uppercase text-white/50 tracking-widest">Touch Bar</span>
-                  <button
-                    onClick={() => handleToggleTouchBar(!enableTouchBar)}
-                    className={`w-8 h-4 rounded-full transition-colors relative ${enableTouchBar ? 'bg-emerald-500' : 'bg-white/10'}`}
-                  >
-                    <motion.div animate={{ x: enableTouchBar ? 18 : 2 }} className="w-3 h-3 bg-white rounded-full mt-0.5" />
                   </button>
                 </div>
 
@@ -554,15 +479,13 @@ const App = () => {
             <div className="flex items-center justify-between gap-4 pt-2 border-t border-white/5">
               <div className="flex items-center gap-2 text-xs text-white/65">
                 <BatteryCharging size={14} className="text-emerald-400" />
-                <span className="font-semibold">Monitor de Batería (% · Carga · Autonomía)</span>
+                <span className="font-semibold">Monitor de Batería (% · Carga)</span>
               </div>
 
               <div className="flex items-center gap-1 p-1 bg-white/5 border border-white/10 rounded-xl">
                 {[
                   { id: 'off', label: 'Oculta' },
-                  { id: 'menubar', label: 'Barra Superior' },
-                  { id: 'touchbar', label: 'Touch Bar' },
-                  { id: 'both', label: 'Ambas' },
+                  { id: 'menubar', label: 'System Tray' },
                 ].map((opt) => (
                   <button
                     key={opt.id}
@@ -578,38 +501,6 @@ const App = () => {
                 ))}
               </div>
             </div>
-
-            {enableTouchBar && pockRunning && (
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/25">
-                <div className="flex items-center gap-2.5 text-amber-200 text-xs">
-                  <AlertTriangle size={15} className="text-amber-400 shrink-0" />
-                  <span><strong>Pock</strong> está corriendo y puede competir por la Touch Bar.</span>
-                </div>
-                <button
-                  onClick={handleQuitPock}
-                  disabled={isQuittingPock}
-                  className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-[11px] transition-colors shrink-0 disabled:opacity-60"
-                >
-                  {isQuittingPock ? 'Cerrando Pock...' : 'Cerrar Pock y activar'}
-                </button>
-              </div>
-            )}
-
-            {enableTendedero && tendederoRunning && (
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-cyan-500/10 border border-cyan-500/25">
-                <div className="flex items-center gap-2.5 text-cyan-200 text-xs">
-                  <AlertTriangle size={15} className="text-cyan-400 shrink-0" />
-                  <span><strong>Tendedero.app</strong> está corriendo. Podés cerrarlo para usar el integrado en MOUSE FIX.</span>
-                </div>
-                <button
-                  onClick={handleQuitTendedero}
-                  disabled={isQuittingTendedero}
-                  className="px-3.5 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-black font-bold text-[11px] transition-colors shrink-0 disabled:opacity-60"
-                >
-                  {isQuittingTendedero ? 'Cerrando...' : 'Cerrar Tendedero'}
-                </button>
-              </div>
-            )}
           </div>
         </section>
 

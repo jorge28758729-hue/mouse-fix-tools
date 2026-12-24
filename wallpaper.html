@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>MOUSE FIX Wallpaper</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+    }
+    video {
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      object-fit: cover;
+      pointer-events: none;
+      user-select: none;
+    }
+  </style>
+</head>
+<body>
+  <video id="bg" autoplay loop muted playsinline></video>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const videoPath = params.get('video') || '';
+    const gravity = params.get('gravity') || 'cover';
+    const videoEl = document.getElementById('bg');
+    videoEl.style.objectFit = ['cover', 'contain', 'fill'].includes(gravity) ? gravity : 'cover';
+    if (videoPath) {
+      const normalized = videoPath.replace(/\\/g, '/');
+      videoEl.src = normalized.startsWith('file://') ? normalized : `file:///${normalized}`;
+      videoEl.play().catch(() => {});
+    }
+  </script>
+</body>
+</html>

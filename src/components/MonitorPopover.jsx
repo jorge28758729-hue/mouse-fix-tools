@@ -481,20 +481,17 @@ const MonitorPopover = () => {
               </span>
             </div>
 
-            {/* Disk Usage Card (Clickable -> Mac Sai) */}
-            <button
-              onClick={() => window.electronAPI?.openMacSai?.()}
-              className="mt-auto w-full text-left bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-cyan-400/35 rounded-2xl p-3 space-y-2 transition-all group cursor-pointer"
-              title="Tocar para abrir Mac Sai"
+            {/* Disk Usage Card */}
+            <div
+              className="mt-auto w-full text-left bg-white/[0.04] border border-white/10 rounded-2xl p-3 space-y-2"
             >
               <div className="flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-1.5 font-bold text-white/80">
                   <HardDrive size={13} className="text-cyan-400" />
-                  Disco Mac
+                  Disco Local (C:)
                 </span>
                 <span className="flex items-center gap-1.5 tabular-nums font-bold text-cyan-300">
                   {Math.round(metrics.diskPct || 0)}%
-                  <ExternalLink size={11} className="text-white/35 group-hover:text-cyan-300 transition-colors" />
                 </span>
               </div>
 
@@ -515,11 +512,11 @@ const MonitorPopover = () => {
                 <span>
                   {formatDiskSpace(metrics.diskUsedBytes)} / {formatDiskSpace(metrics.diskTotalBytes)} usados
                 </span>
-                <span className="text-cyan-300/75 group-hover:text-cyan-300 font-semibold">
-                  {formatDiskSpace(metrics.diskFreeBytes)} libres · Mac Sai
+                <span className="text-cyan-300/75 font-semibold">
+                  {formatDiskSpace(metrics.diskFreeBytes)} libres
                 </span>
               </div>
-            </button>
+            </div>
           </div>
         ) : (
           <div className="relative z-10 flex-1 flex flex-col min-h-0 p-3.5 gap-2.5">
