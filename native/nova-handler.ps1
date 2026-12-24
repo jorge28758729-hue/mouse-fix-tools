@@ -358,27 +358,37 @@ public class NovaHandler
                     var vcaps = new HIDP_VALUE_CAPS[len];
                     if (HidP_GetValueCaps(0, vcaps, ref len, ppData) == 0x00110000)
                     {
-                        int minX = 0, maxX = 1, minY = 0, maxY = 1;
+                        int minX = 0, maxX = 1, linkX = 0, minY = 0, maxY = 1, linkY = 0;
+                        bool foundX = false, foundY = false;
                         for (int i = 0; i < len; i++)
                         {
-                            if (vcaps[i].UsagePage == 0x01 && vcaps[i].UsageMin == 0x30) { minX = vcaps[i].LogicalMin; maxX = vcaps[i].LogicalMax; }
-                            if (vcaps[i].UsagePage == 0x01 && vcaps[i].UsageMin == 0x31) { minY = vcaps[i].LogicalMin; maxY = vcaps[i].LogicalMax; }
+                            if (vcaps[i].UsagePage == 0x01 && !foundX && vcaps[i].UsageMin == 0x30)
+                            {
+                                minX = vcaps[i].LogicalMin; maxX = vcaps[i].LogicalMax; linkX = vcaps[i].LinkCollection; foundX = true;
+                            }
+                            if (vcaps[i].UsagePage == 0x01 && !foundY && vcaps[i].UsageMin == 0x31)
+                            {
+                                minY = vcaps[i].LogicalMin; maxY = vcaps[i].LogicalMax; linkY = vcaps[i].LinkCollection; foundY = true;
+                            }
                         }
-                        _rangeCache[hDevice] = new int[] { minX, maxX, minY, maxY };
+                        if (foundX && foundY)
+                        {
+                            _rangeCache[hDevice] = new int[] { minX, maxX, linkX, minY, maxY, linkY };
+                        }
                     }
                 }
             }
 
             int[] ranges;
             if (!_rangeCache.TryGetValue(hDevice, out ranges)) return;
-            if (ranges[1] <= ranges[0] || ranges[3] <= ranges[2]) return;
+            if (ranges[1] <= ranges[0] || ranges[4] <= ranges[3]) return;
 
             uint rawX, rawY;
-            if (HidP_GetUsageValue(0, 0x01, 0, 0x30, out rawX, ppData, report, reportLen) != 0x00110000) return;
-            if (HidP_GetUsageValue(0, 0x01, 0, 0x31, out rawY, ppData, report, reportLen) != 0x00110000) return;
+            if (HidP_GetUsageValue(0, 0x01, (ushort)ranges[2], 0x30, out rawX, ppData, report, reportLen) != 0x00110000) return;
+            if (HidP_GetUsageValue(0, 0x01, (ushort)ranges[5], 0x31, out rawY, ppData, report, reportLen) != 0x00110000) return;
 
             double normX = (double)((int)rawX - ranges[0]) / (ranges[1] - ranges[0]);
-            double normY = (double)((int)rawY - ranges[2]) / (ranges[3] - ranges[2]);
+            double normY = (double)((int)rawY - ranges[3]) / (ranges[4] - ranges[3]);
             if (normX < 0 || normX > 1 || normY < 0 || normY > 1) return;
 
             string side = "";
