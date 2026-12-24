@@ -661,11 +661,25 @@ const MonitorPopover = () => {
                 <span className="font-bold text-white/70">
                   {tab === 'cpu' ? 'Uso total de CPU' : 'Memoria utilizada'}
                 </span>
-                <span className={`font-black tabular-nums ${tab === 'cpu' ? cpuTheme.text : ramTheme.text}`}>
+                <div className="flex items-center gap-2">
+                  {tab === 'ram' && (
+                    <button
+                      onClick={async () => {
+                        await window.electronAPI?.trimChromeRam?.();
+                        setFeedback({ type: 'ok', message: 'Memoria inactiva de Chrome movida a memoria virtual.' });
+                        setTimeout(() => loadProcesses('ram'), 400);
+                      }}
+                      className="px-2 py-0.5 rounded-lg bg-purple-500/25 hover:bg-purple-500/40 border border-purple-400/40 text-purple-200 text-[10px] font-bold cursor-pointer"
+                    >
+                      Liberar RAM Chrome
+                    </button>
+                  )}
+                  <span className={`font-black tabular-nums ${tab === 'cpu' ? cpuTheme.text : ramTheme.text}`}>
                   {tab === 'cpu'
                     ? `${(metrics.cpuPct || 0).toFixed(1)}%`
                     : `${formatMemory(metrics.ramUsedBytes)} / ${formatMemory(metrics.ramTotalBytes)}`}
-                </span>
+                  </span>
+                </div>
               </div>
               <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
                 <div

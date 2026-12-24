@@ -296,6 +296,9 @@ public class NovaHandler
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
+    [DllImport("psapi.dll", SetLastError = true)]
+    private static extern bool EmptyWorkingSet(IntPtr hProcess);
+
     private class RawInputForm : Form
     {
         public RawInputForm()
@@ -756,6 +759,20 @@ public class NovaHandler
         SetParent(new IntPtr(hwndLong), IntPtr.Zero);
     }
 
+    public static void TrimChromeMemory()
+    {
+        int trimmed = 0;
+        foreach (var proc in Process.GetProcessesByName("chrome"))
+        {
+            try
+            {
+                if (EmptyWorkingSet(proc.Handle)) trimmed++;
+            }
+            catch { }
+        }
+        Emit("{\"type\":\"chrome-trimmed\",\"count\":" + trimmed + "}");
+    }
+
     public static void SetInvertScroll(bool enabled)
     {
         _invertScroll = enabled;
@@ -834,6 +851,9 @@ $null = $stdinJob.AddScript({
                 }
                 'set-taskbar-visible' {
                     [NovaHandler]::SetTaskbarVisible([bool]$msg.enabled)
+                }
+                'trim-chrome-ram' {
+                    [NovaHandler]::TrimChromeMemory()
                 }
                 'attach-wallpaper' {
                     [NovaHandler]::AttachWallpaper([int64]$msg.hwnd)

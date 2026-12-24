@@ -116,6 +116,26 @@ function spawnParticles(canvas, x, y, mode, accentColor) {
   requestAnimationFrame(tick);
 }
 
+const PROFILE_COLORS = ['#22d3ee', '#f472b6', '#a78bfa', '#34d399', '#fbbf24', '#fb7185'];
+
+function getChromeProfileBadge(win, index) {
+  if (!win || String(win.proc || '').toLowerCase() !== 'chrome') return null;
+  const title = String(win.title || '');
+  // Windows Chrome multi-profile titles: "... - Google Chrome - Profile" or "... - Profile - Google Chrome"
+  let profile = '';
+  const m1 = title.match(/\s-\sGoogle Chrome\s-\s(.+)$/i);
+  const m2 = title.match(/\s-\s([^-\n]+)\s-\sGoogle Chrome$/i);
+  if (m1 && m1[1]) profile = m1[1].trim();
+  else if (m2 && m2[1]) profile = m2[1].trim();
+  const label = profile ? profile.slice(0, 1).toUpperCase() : String(index + 1);
+  let hash = 0;
+  for (let i = 0; i < (profile || title).length; i++) {
+    hash = (hash * 31 + (profile || title).charCodeAt(i)) | 0;
+  }
+  const color = PROFILE_COLORS[Math.abs(hash) % PROFILE_COLORS.length];
+  return { label, color, profileName: profile || `Ventana ${index + 1}` };
+}
+
 function formatShortBps(bps) {
   const v = Number(bps) || 0;
   if (v < 1024) return `${Math.round(v)}B`;
@@ -408,12 +428,23 @@ export default function FloatingTopBar() {
           {openWindows.length > 0 && (
             <>
               <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
-              {openWindows.map((win) => (
+              {openWindows.map((win, idx) => {
+                const badge = getChromeProfileBadge(win, idx);
+                return (
                 <motion.button
                   key={win.hwnd}
                   whileHover={hoverAnim}
                   animate={getClickAnimate(`win-${win.hwnd}`)}
-                  onMouseEnter={(e) => showLabel(e, win.proc ? `${win.proc} — ${win.title}` : win.title)}
+                  onMouseEnter={(e) =>
+                    showLabel(
+                      e,
+                      badge
+                        ? `${win.proc} (${badge.profileName}) — ${win.title}`
+                        : win.proc
+                        ? `${win.proc} — ${win.title}`
+                        : win.title
+                    )
+                  }
                   onMouseLeave={hideLabel}
                   onClick={(e) =>
                     triggerClickAnim(`win-${win.hwnd}`, e, () => window.electronAPI?.focusOpenWindow?.(win.hwnd))
@@ -429,6 +460,14 @@ export default function FloatingTopBar() {
                   ) : (
                     <AppWindow size={18} className={win.active ? 'text-cyan-300' : 'text-white/70'} />
                   )}
+                  {badge && (
+                    <span
+                      style={{ backgroundColor: badge.color }}
+                      className="absolute -top-1 -right-1 w-4 h-4 rounded-full text-[9px] font-black text-black flex items-center justify-center border border-black/60 shadow"
+                    >
+                      {badge.label}
+                    </span>
+                  )}
                   {win.active && (
                     <span
                       style={{ backgroundColor: config.accentColor || '#22d3ee' }}
@@ -436,7 +475,8 @@ export default function FloatingTopBar() {
                     />
                   )}
                 </motion.button>
-              ))}
+                );
+              })}
             </>
           )}
 

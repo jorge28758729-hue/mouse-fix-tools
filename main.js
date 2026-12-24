@@ -763,6 +763,9 @@ function togglePopover({ tab = 'cpu' } = {}) {
 function startMetricsLoop() {
   if (metricsTimer) clearInterval(metricsTimer);
   const tick = async () => {
+    const barVisible = floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible();
+    const popVisible = popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible();
+    if (!barVisible && !popVisible) return;
     try {
       const m = await metricsCollector.collect();
       latestMetrics = m;
@@ -775,13 +778,13 @@ function startMetricsLoop() {
         networkHistory.shift();
       }
 
-      if (popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible()) {
+      if (popVisible) {
         popoverWindow.webContents.send('metrics-update', {
           latest: latestMetrics,
           history: networkHistory,
         });
       }
-      if (floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()) {
+      if (barVisible) {
         floatingBarWindow.webContents.send('metrics-update', {
           latest: latestMetrics,
           history: networkHistory,
@@ -790,7 +793,7 @@ function startMetricsLoop() {
     } catch {}
   };
   tick();
-  metricsTimer = setInterval(tick, 1000);
+  metricsTimer = setInterval(tick, 2000);
 }
 
 // ─── WebView / Electron Video Wallpaper (WorkerW) ─────────────────────────────
@@ -995,7 +998,7 @@ function startWindowsPolling() {
     if (floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()) {
       sendNativeCommand({ cmd: 'list-windows' });
     }
-  }, 2000);
+  }, 3500);
 }
 
 // ─── Tendedero (Clipboard Image + Text Captures) ─────────────────────────────
@@ -1118,7 +1121,7 @@ function startTendederoWatcher() {
         }
       }
     } catch {}
-  }, 700);
+  }, 1200);
 }
 
 // ─── App Lifecycle ────────────────────────────────────────────────────────────
@@ -1543,6 +1546,11 @@ ipcMain.on('bar-hide-tooltip', () => {
   if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
     tooltipWindow.hide();
   }
+});
+
+ipcMain.handle('trim-chrome-ram', () => {
+  sendNativeCommand({ cmd: 'trim-chrome-ram' });
+  return { ok: true };
 });
 
 // ─── 10-Day Weather Popover ───────────────────────────────────────────────────
