@@ -66,6 +66,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   toggleTendederoWindow: () => ipcRenderer.send('floating-bar-toggle-tendedero'),
   openMonitorPopover: (tab) => ipcRenderer.send('floating-bar-open-popover', tab),
   openMainWindow: () => ipcRenderer.send('floating-bar-open-main'),
+  showBarTooltip: (payload) => ipcRenderer.send('bar-show-tooltip', payload),
+  hideBarTooltip: () => ipcRenderer.send('bar-hide-tooltip'),
   onFloatingBarConfig: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('floating-bar-config', subscription);

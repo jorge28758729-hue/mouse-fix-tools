@@ -271,17 +271,21 @@ export default function FloatingTopBar() {
 
   const handleBarMouseLeave = () => {
     scrollVelRef.current = 0;
-    setHoveredLabel(null);
+    window.electronAPI?.hideBarTooltip?.();
   };
 
   const showLabel = (e, text) => {
     if (!text) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    setHoveredLabel({
-      text,
-      x: Math.round(rect.left + rect.width / 2),
-      y: config.position === 'bottom' ? rect.top - 8 : rect.bottom + 8,
-    });
+    const screenX = window.screenX + rect.left + rect.width / 2;
+    const screenY = config.position === 'bottom'
+      ? window.screenY + rect.top
+      : window.screenY + rect.bottom;
+    window.electronAPI?.showBarTooltip?.({ text, screenX, screenY });
+  };
+
+  const hideLabel = () => {
+    window.electronAPI?.hideBarTooltip?.();
   };
 
   const triggerClickAnim = (id, event, actionFn) => {
@@ -316,20 +320,6 @@ export default function FloatingTopBar() {
   return (
     <div className="w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden relative">
       <canvas ref={canvasRef} className="fixed inset-0 pointer-events-none z-50" />
-
-      {/* Floating Hover Name Tooltip */}
-      {hoveredLabel && (
-        <div
-          style={{
-            left: hoveredLabel.x,
-            top: hoveredLabel.y,
-            transform: config.position === 'bottom' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
-          }}
-          className="fixed z-40 pointer-events-none px-2.5 py-1 rounded-lg bg-black/85 backdrop-blur-md border border-white/15 text-[11px] font-bold text-white whitespace-nowrap shadow-xl"
-        >
-          {hoveredLabel.text}
-        </div>
-      )}
 
       <motion.div
         initial={{ opacity: 0, scale: 0.95 }}
@@ -375,7 +365,7 @@ export default function FloatingTopBar() {
               whileHover={hoverAnim}
               animate={getClickAnimate('start')}
               onMouseEnter={(e) => showLabel(e, 'Inicio de Windows')}
-              onMouseLeave={() => setHoveredLabel(null)}
+              onMouseLeave={hideLabel}
               onClick={(e) => triggerClickAnim('start', e, () => window.electronAPI?.openStartMenu?.())}
               className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center shrink-0 cursor-pointer"
             >
@@ -398,7 +388,7 @@ export default function FloatingTopBar() {
                   whileHover={hoverAnim}
                   animate={getClickAnimate(`fav-${fav.path}`)}
                   onMouseEnter={(e) => showLabel(e, fav.name)}
-                  onMouseLeave={() => setHoveredLabel(null)}
+                  onMouseLeave={hideLabel}
                   onClick={(e) =>
                     triggerClickAnim(`fav-${fav.path}`, e, () => window.electronAPI?.launchFavoriteApp?.(fav.path))
                   }
@@ -424,7 +414,7 @@ export default function FloatingTopBar() {
                   whileHover={hoverAnim}
                   animate={getClickAnimate(`win-${win.hwnd}`)}
                   onMouseEnter={(e) => showLabel(e, win.proc ? `${win.proc} — ${win.title}` : win.title)}
-                  onMouseLeave={() => setHoveredLabel(null)}
+                  onMouseLeave={hideLabel}
                   onClick={(e) =>
                     triggerClickAnim(`win-${win.hwnd}`, e, () => window.electronAPI?.focusOpenWindow?.(win.hwnd))
                   }
@@ -456,7 +446,7 @@ export default function FloatingTopBar() {
             whileHover={hoverAnim}
             animate={getClickAnimate('tendedero')}
             onMouseEnter={(e) => showLabel(e, `Tendedero (${tendederoCount})`)}
-            onMouseLeave={() => setHoveredLabel(null)}
+            onMouseLeave={hideLabel}
             onClick={(e) => triggerClickAnim('tendedero', e, () => window.electronAPI?.toggleTendederoWindow?.())}
             className="relative h-10 px-2.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 flex items-center gap-1.5 text-[11px] font-bold text-cyan-300 shrink-0 cursor-pointer"
           >
@@ -473,7 +463,7 @@ export default function FloatingTopBar() {
             whileHover={hoverAnim}
             animate={getClickAnimate('settings')}
             onMouseEnter={(e) => showLabel(e, 'Panel de Configuración (MOUSE FIX)')}
-            onMouseLeave={() => setHoveredLabel(null)}
+            onMouseLeave={hideLabel}
             onClick={(e) => triggerClickAnim('settings', e, () => window.electronAPI?.openMainWindow?.())}
             className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white/75 hover:text-white shrink-0 cursor-pointer"
           >
@@ -496,7 +486,7 @@ export default function FloatingTopBar() {
                           `Ping ${pingState.target}: ${pingState.lastMs !== null ? `${pingState.lastMs}ms` : 'TIMEOUT'} (Pérdida ${pingState.lossPct}%)`
                         )
                       }
-                      onMouseLeave={() => setHoveredLabel(null)}
+                      onMouseLeave={hideLabel}
                       onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
                       className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
                         pingState.lastMs === null
@@ -514,7 +504,7 @@ export default function FloatingTopBar() {
                       whileHover={hoverAnim}
                       animate={getClickAnimate('m-net')}
                       onMouseEnter={(e) => showLabel(e, 'Monitor de Red')}
-                      onMouseLeave={() => setHoveredLabel(null)}
+                      onMouseLeave={hideLabel}
                       onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
                       className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-sky-300 tabular-nums cursor-pointer"
                     >
@@ -529,7 +519,7 @@ export default function FloatingTopBar() {
                     whileHover={hoverAnim}
                     animate={getClickAnimate('m-cpu')}
                     onMouseEnter={(e) => showLabel(e, 'Monitor de CPU')}
-                    onMouseLeave={() => setHoveredLabel(null)}
+                    onMouseLeave={hideLabel}
                     onClick={(e) => triggerClickAnim('m-cpu', e, () => window.electronAPI?.openMonitorPopover?.('cpu'))}
                     className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-cyan-300 tabular-nums cursor-pointer"
                   >
@@ -543,7 +533,7 @@ export default function FloatingTopBar() {
                     whileHover={hoverAnim}
                     animate={getClickAnimate('m-ram')}
                     onMouseEnter={(e) => showLabel(e, 'Monitor de Memoria RAM')}
-                    onMouseLeave={() => setHoveredLabel(null)}
+                    onMouseLeave={hideLabel}
                     onClick={(e) => triggerClickAnim('m-ram', e, () => window.electronAPI?.openMonitorPopover?.('ram'))}
                     className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-purple-300 tabular-nums cursor-pointer"
                   >
@@ -557,7 +547,7 @@ export default function FloatingTopBar() {
                     whileHover={hoverAnim}
                     animate={getClickAnimate('m-bat')}
                     onMouseEnter={(e) => showLabel(e, 'Batería y Disco')}
-                    onMouseLeave={() => setHoveredLabel(null)}
+                    onMouseLeave={hideLabel}
                     onClick={(e) => triggerClickAnim('m-bat', e, () => window.electronAPI?.openMonitorPopover?.('battery'))}
                     className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-emerald-300 tabular-nums cursor-pointer"
                   >
@@ -581,7 +571,7 @@ export default function FloatingTopBar() {
                   : 'Clic para pronóstico 10 días'
               )
             }
-            onMouseLeave={() => setHoveredLabel(null)}
+            onMouseLeave={hideLabel}
             className={`flex items-center shrink-0 ${isVertical ? 'flex-col pt-1.5 mt-1 border-t border-white/10' : 'pl-2 ml-1 border-l border-white/10'}`}
           >
             <ClockWidget

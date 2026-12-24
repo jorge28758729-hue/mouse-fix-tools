@@ -22,6 +22,7 @@ let wallpaperWindow = null;
 let tendederoWindow = null;
 let floatingBarWindow = null;
 let weatherWindow = null;
+let tooltipWindow = null;
 let nativeHelper = null;
 let nativeStdoutBuffer = '';
 let metricsTimer = null;
@@ -1495,6 +1496,52 @@ ipcMain.on('floating-bar-open-main', () => {
     mainWindow.focus();
   } else {
     createWindow(true);
+  }
+});
+
+// ─── Floating Bar Tooltip Window ──────────────────────────────────────────────
+function createTooltipWindow() {
+  if (tooltipWindow && !tooltipWindow.isDestroyed()) return tooltipWindow;
+  tooltipWindow = new BrowserWindow({
+    width: 320,
+    height: 36,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    focusable: false,
+    alwaysOnTop: true,
+    show: false,
+    hasShadow: false,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+    },
+  });
+  tooltipWindow.setIgnoreMouseEvents(true);
+  tooltipWindow.setAlwaysOnTop(true, 'screen-saver');
+  tooltipWindow.on('closed', () => { tooltipWindow = null; });
+  return tooltipWindow;
+}
+
+ipcMain.on('bar-show-tooltip', (event, { text, screenX, screenY } = {}) => {
+  if (!text) return;
+  const win = createTooltipWindow();
+  const wa = screen.getPrimaryDisplay().workArea;
+  const [w, h] = win.getSize();
+  const x = Math.max(wa.x + 6, Math.min(Math.round((screenX || wa.x + wa.width / 2) - w / 2), wa.x + wa.width - w - 6));
+  const pos = (loadConfig().floatingBar || {}).position || 'top';
+  const y = pos === 'bottom'
+    ? Math.max(wa.y + 6, Math.round((screenY || wa.y + wa.height - 84) - h - 6))
+    : Math.min(wa.y + wa.height - h - 6, Math.round((screenY || wa.y + 84) + 6));
+  win.setPosition(x, y, false);
+  win.loadFile(path.join(__dirname, 'tooltip.html'), { query: { text: String(text) } });
+  if (!win.isVisible()) win.showInactive();
+});
+
+ipcMain.on('bar-hide-tooltip', () => {
+  if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
+    tooltipWindow.hide();
   }
 });
 
