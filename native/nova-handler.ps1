@@ -689,6 +689,23 @@ public class NovaHandler
                 procName = p.ProcessName;
                 exePath = p.MainModule.FileName;
             } catch { }
+            if (procName == "ApplicationFrameHost")
+            {
+                IntPtr coreWin = FindWindowEx(hWnd, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+                if (coreWin != IntPtr.Zero)
+                {
+                    uint childPid = 0;
+                    GetWindowThreadProcessId(coreWin, out childPid);
+                    if (childPid != 0)
+                    {
+                        try {
+                            var cp = Process.GetProcessById((int)childPid);
+                            procName = cp.ProcessName;
+                            exePath = cp.MainModule.FileName;
+                        } catch { }
+                    }
+                }
+            }
             if (procName == "TextInputHost" || procName == "ShellExperienceHost") return true;
 
             if (!first) sbList.Append(",");

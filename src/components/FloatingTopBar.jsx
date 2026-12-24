@@ -136,6 +136,33 @@ function getChromeProfileBadge(win, index) {
   return { label, color, profileName: profile || `Ventana ${index + 1}` };
 }
 
+function getUnreadBadge(win) {
+  const title = String(win?.title || '');
+  const m = title.match(/^\((\d+)\)\s*/) || title.match(/\((\d+)\)\s*WhatsApp/i);
+  if (!m) return null;
+  const count = Number.parseInt(m[1], 10);
+  if (!Number.isFinite(count) || count <= 0) return null;
+  return count > 99 ? '99+' : String(count);
+}
+
+function isWhatsAppWindow(win) {
+  const proc = String(win?.proc || '').toLowerCase();
+  const title = String(win?.title || '').toLowerCase();
+  return proc.includes('whatsapp') || title.includes('whatsapp');
+}
+
+function WhatsAppSvg() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 32 32" fill="none" className="pointer-events-none">
+      <circle cx="16" cy="16" r="14" fill="#25D366" />
+      <path
+        d="M16 7.5a8.4 8.4 0 0 0-7.25 12.64L7.7 24.3l4.28-1.12A8.42 8.42 0 1 0 16 7.5Zm4.92 11.9c-.21.58-1.2 1.1-1.66 1.17-.42.06-.96.09-1.55-.1-.36-.12-.82-.27-1.4-.52-2.46-1.06-4.07-3.54-4.19-3.7-.12-.16-1-1.33-1-2.54 0-1.2.63-1.8.86-2.04.22-.25.49-.31.65-.31h.47c.15 0 .35-.06.55.42.21.5.7 1.72.76 1.84.06.13.1.27.02.43-.08.16-.12.26-.25.4-.12.15-.26.33-.37.44-.12.12-.25.25-.11.5.14.24.63 1.04 1.35 1.69.93.83 1.71 1.09 1.96 1.21.24.12.39.1.53-.06.14-.16.61-.71.78-.96.16-.24.33-.2.55-.12.22.08 1.43.67 1.67.8.25.12.41.18.47.28.06.1.06.58-.15 1.16Z"
+        fill="#fff"
+      />
+    </svg>
+  );
+}
+
 function formatShortBps(bps) {
   const v = Number(bps) || 0;
   if (v < 1024) return `${Math.round(v)}B`;
@@ -430,6 +457,9 @@ export default function FloatingTopBar() {
               <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
               {openWindows.map((win, idx) => {
                 const badge = getChromeProfileBadge(win, idx);
+                const unread = getUnreadBadge(win);
+                const isWa = isWhatsAppWindow(win);
+                const useWaFallback = isWa && (!win.icon || String(win.proc || '').toLowerCase() === 'applicationframehost');
                 return (
                 <motion.button
                   key={win.hwnd}
@@ -455,19 +485,25 @@ export default function FloatingTopBar() {
                       : 'bg-white/5 border-white/10 hover:bg-white/15'
                   }`}
                 >
-                  {win.icon ? (
+                  {useWaFallback ? (
+                    <WhatsAppSvg />
+                  ) : win.icon ? (
                     <img src={win.icon} alt={win.proc || win.title} className="w-7 h-7 object-contain pointer-events-none" />
                   ) : (
                     <AppWindow size={18} className={win.active ? 'text-cyan-300' : 'text-white/70'} />
                   )}
-                  {badge && (
+                  {unread ? (
+                    <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-[9px] font-black text-white flex items-center justify-center border border-black/70 shadow">
+                      {unread}
+                    </span>
+                  ) : badge ? (
                     <span
                       style={{ backgroundColor: badge.color }}
                       className="absolute -top-1 -right-1 w-4 h-4 rounded-full text-[9px] font-black text-black flex items-center justify-center border border-black/60 shadow"
                     >
                       {badge.label}
                     </span>
-                  )}
+                  ) : null}
                   {win.active && (
                     <span
                       style={{ backgroundColor: config.accentColor || '#22d3ee' }}
