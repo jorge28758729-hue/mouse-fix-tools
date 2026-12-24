@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow } from 'lucide-react';
+import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow, Activity } from 'lucide-react';
 import ClockWidget from './ClockWidget';
 
 const HOVER_VARIANTS = {
@@ -141,6 +141,7 @@ export default function FloatingTopBar() {
   const [metrics, setMetrics] = useState(null);
   const [tendederoCount, setTendederoCount] = useState(0);
   const [weather, setWeather] = useState(null);
+  const [pingState, setPingState] = useState(null);
   const [clickedId, setClickedId] = useState('');
   const [hoveredLabel, setHoveredLabel] = useState(null); // { text, x, y }
   const [scrollIndicators, setScrollIndicators] = useState({ prev: false, next: false });
@@ -191,6 +192,9 @@ export default function FloatingTopBar() {
     window.electronAPI?.getWeather?.(false).then((w) => {
       if (w) setWeather(w);
     });
+    window.electronAPI?.getPingState?.().then((p) => {
+      if (p) setPingState(p);
+    });
 
     const offCfg = window.electronAPI?.onFloatingBarConfig?.((cfg) => {
       setConfig(cfg);
@@ -209,6 +213,9 @@ export default function FloatingTopBar() {
     const offWeather = window.electronAPI?.onWeatherUpdate?.((w) => {
       if (w) setWeather(w);
     });
+    const offPing = window.electronAPI?.onPingUpdate?.((p) => {
+      if (p) setPingState(p);
+    });
 
     return () => {
       window.removeEventListener('resize', syncCanvas);
@@ -218,6 +225,7 @@ export default function FloatingTopBar() {
       if (offMetrics) offMetrics();
       if (offTend) offTend();
       if (offWeather) offWeather();
+      if (offPing) offPing();
     };
   }, []);
 
@@ -466,17 +474,42 @@ export default function FloatingTopBar() {
               <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
               <div className={`flex items-center gap-1.5 shrink-0 ${isVertical ? 'flex-col' : 'flex-row'}`}>
                 {config.metrics?.net !== false && (
-                  <motion.button
-                    whileHover={hoverAnim}
-                    animate={getClickAnimate('m-net')}
-                    onMouseEnter={(e) => showLabel(e, 'Monitor de Red')}
-                    onMouseLeave={() => setHoveredLabel(null)}
-                    onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
-                    className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-sky-300 tabular-nums cursor-pointer"
-                  >
-                    <Wifi size={12} />
-                    <span>↓{formatShortBps(metrics.downBps)}</span>
-                  </motion.button>
+                  pingState?.active ? (
+                    <motion.button
+                      whileHover={hoverAnim}
+                      animate={getClickAnimate('m-net')}
+                      onMouseEnter={(e) =>
+                        showLabel(
+                          e,
+                          `Ping ${pingState.target}: ${pingState.lastMs !== null ? `${pingState.lastMs}ms` : 'TIMEOUT'} (Pérdida ${pingState.lossPct}%)`
+                        )
+                      }
+                      onMouseLeave={() => setHoveredLabel(null)}
+                      onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
+                      className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
+                        pingState.lastMs === null
+                          ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
+                          : pingState.lastMs > 120
+                          ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                          : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                      }`}
+                    >
+                      <Activity size={12} />
+                      <span>{pingState.lastMs !== null ? `${pingState.lastMs}ms` : 'ERR'}</span>
+                    </motion.button>
+                  ) : (
+                    <motion.button
+                      whileHover={hoverAnim}
+                      animate={getClickAnimate('m-net')}
+                      onMouseEnter={(e) => showLabel(e, 'Monitor de Red')}
+                      onMouseLeave={() => setHoveredLabel(null)}
+                      onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
+                      className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-sky-300 tabular-nums cursor-pointer"
+                    >
+                      <Wifi size={12} />
+                      <span>↓{formatShortBps(metrics.downBps)}</span>
+                    </motion.button>
+                  )
                 )}
 
                 {config.metrics?.cpu !== false && (

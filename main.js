@@ -6,6 +6,7 @@ const { getTopProcesses, killProcessSafe, formatBytesPerSec } = require('./lib/p
 const { createMetricsCollector } = require('./lib/windows-metrics');
 const { createTendederoStore } = require('./lib/tendedero-manager');
 const { createWeatherService } = require('./lib/weather-service');
+const { createPingMonitor } = require('./lib/ping-monitor');
 const {
   isValidVideoFile,
   sanitizeWallpaperConfig,
@@ -46,6 +47,16 @@ async function getCachedFileIcon(filePath) {
 }
 const tendederoStore = createTendederoStore(path.join(app.getPath('userData'), 'tendedero-captures'));
 const weatherService = createWeatherService();
+const pingMonitor = createPingMonitor({
+  onUpdate: (pingState) => {
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('ping-update', pingState);
+    }
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+      floatingBarWindow.webContents.send('ping-update', pingState);
+    }
+  },
+});
 let wallpaperStatus = { status: 'stopped', reason: 'manual', message: '' };
 const wallpapersDir = path.join(app.getPath('userData'), 'wallpapers');
 let cachedConfig = null;
@@ -1113,6 +1124,7 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
   app.isQuiting = true;
+  pingMonitor.stop(false);
   if (metricsTimer) clearInterval(metricsTimer);
   if (tendederoTimer) clearInterval(tendederoTimer);
   if (popoverWindow && !popoverWindow.isDestroyed()) {
@@ -1528,3 +1540,8 @@ ipcMain.on('weather-hide-popover', () => {
     weatherWindow.hide();
   }
 });
+
+// ─── Ping Monitor IPCs ────────────────────────────────────────────────────────
+ipcMain.handle('ping-get-state', () => pingMonitor.getState());
+ipcMain.handle('ping-start', (event, target) => pingMonitor.start(target));
+ipcMain.handle('ping-stop', () => pingMonitor.stop(true));

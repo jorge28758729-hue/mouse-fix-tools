@@ -83,4 +83,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('weather-update', subscription);
     return () => ipcRenderer.removeListener('weather-update', subscription);
   },
+  getPingState: () => ipcRenderer.invoke('ping-get-state'),
+  startPing: (target) => ipcRenderer.invoke('ping-start', target),
+  stopPing: () => ipcRenderer.invoke('ping-stop'),
+  onPingUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('ping-update', subscription);
+    return () => ipcRenderer.removeListener('ping-update', subscription);
+  },
 });
