@@ -515,6 +515,14 @@ function startNativeHelper() {
           });
           continue;
         }
+        if (event.type === 'ptp-edge') {
+          if (event.side === 'left') {
+            const delta = event.dir === 'up' ? 6 : -6;
+            const script = `$b = (Get-CimInstance -Namespace root\\WMI -ClassName WmiMonitorBrightness).CurrentBrightness; $n = [Math]::Max(5, [Math]::Min(100, [int]$b + (${delta}))); (Get-CimInstance -Namespace root\\WMI -ClassName WmiMonitorBrightnessMethods) | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=1; Brightness=$n} | Out-Null`;
+            spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true });
+          }
+          continue;
+        }
         if (event.type === 'edge-hover') {
           const fb = loadConfig().floatingBar || {};
           if (fb.enabled && !fb.alwaysVisible && fb.edgeHover !== false) {

@@ -137,6 +137,86 @@ public class NovaHandler
         public IntPtr wParam;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWHID
+    {
+        public uint dwSizeHid;
+        public uint dwCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HIDP_CAPS
+    {
+        public ushort Usage;
+        public ushort UsagePage;
+        public ushort InputReportByteLength;
+        public ushort OutputReportByteLength;
+        public ushort FeatureReportByteLength;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 17)]
+        public ushort[] Reserved;
+        public ushort NumberLinkCollectionNodes;
+        public ushort NumberInputButtonCaps;
+        public ushort NumberInputValueCaps;
+        public ushort NumberInputDataIndices;
+        public ushort NumberOutputButtonCaps;
+        public ushort NumberOutputValueCaps;
+        public ushort NumberOutputDataIndices;
+        public ushort NumberFeatureButtonCaps;
+        public ushort NumberFeatureValueCaps;
+        public ushort NumberFeatureDataIndices;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HIDP_VALUE_CAPS
+    {
+        public ushort UsagePage;
+        public ushort ReportID;
+        [MarshalAs(UnmanagedType.U1)] public bool IsAlias;
+        public ushort BitField;
+        public ushort LinkCollection;
+        public ushort LinkUsage;
+        public ushort LinkUsagePage;
+        [MarshalAs(UnmanagedType.U1)] public bool IsRange;
+        [MarshalAs(UnmanagedType.U1)] public bool IsStringRange;
+        [MarshalAs(UnmanagedType.U1)] public bool IsDesignatorRange;
+        [MarshalAs(UnmanagedType.U1)] public bool IsAbsolute;
+        [MarshalAs(UnmanagedType.U1)] public bool HasNull;
+        public byte Reserved;
+        public ushort BitSize;
+        public ushort ReportCount;
+        public ushort Reserved2a;
+        public ushort Reserved2b;
+        public ushort Reserved2c;
+        public ushort Reserved2d;
+        public ushort Reserved2e;
+        public uint UnitsExp;
+        public uint Units;
+        public int LogicalMin;
+        public int LogicalMax;
+        public int PhysicalMin;
+        public int PhysicalMax;
+        public ushort UsageMin;
+        public ushort UsageMax;
+        public ushort StringMin;
+        public ushort StringMax;
+        public ushort DesignatorMin;
+        public ushort DesignatorMax;
+        public ushort DataIndexMin;
+        public ushort DataIndexMax;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetRawInputDeviceInfo(IntPtr hDevice, uint uiCommand, IntPtr pData, ref uint pcbSize);
+
+    [DllImport("hid.dll")]
+    private static extern int HidP_GetCaps(IntPtr PreparsedData, out HIDP_CAPS Capabilities);
+
+    [DllImport("hid.dll")]
+    private static extern int HidP_GetValueCaps(int ReportType, [Out] HIDP_VALUE_CAPS[] ValueCaps, ref ushort ValueCapsLength, IntPtr PreparsedData);
+
+    [DllImport("hid.dll")]
+    private static extern int HidP_GetUsageValue(int ReportType, ushort UsagePage, ushort LinkCollection, ushort Usage, out uint UsageValue, IntPtr PreparsedData, byte[] Report, uint ReportLength);
+
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelProc lpfn, IntPtr hMod, uint dwThreadId);
 
@@ -229,12 +309,117 @@ public class NovaHandler
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            var rid = new RAWINPUTDEVICE[1];
+            var rid = new RAWINPUTDEVICE[2];
             rid[0].usUsagePage = 0x01; // Generic Desktop
             rid[0].usUsage = 0x02;     // Mouse
             rid[0].dwFlags = 0x00000100; // RIDEV_INPUTSINK
             rid[0].hwndTarget = this.Handle;
-            RegisterRawInputDevices(rid, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+
+            rid[1].usUsagePage = 0x0D; // Digitizers
+            rid[1].usUsage = 0x05;     // Precision Touchpad
+            rid[1].dwFlags = 0x00000100; // RIDEV_INPUTSINK
+            rid[1].hwndTarget = this.Handle;
+            RegisterRawInputDevices(rid, 2, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+        }
+
+        private static readonly ConcurrentDictionary<IntPtr, IntPtr> _preparsedCache = new ConcurrentDictionary<IntPtr, IntPtr>();
+        private static readonly ConcurrentDictionary<IntPtr, int[]> _rangeCache = new ConcurrentDictionary<IntPtr, int[]>(); // [minX, maxX, minY, maxY]
+        private static double _lastPtpY = -1;
+        private static double _accumPtpY = 0;
+        private static DateTime _lastPtpTime = DateTime.MinValue;
+
+        private static void ProcessTouchpadReport(IntPtr hDevice, byte[] report, uint reportLen)
+        {
+            if (!_winHeld)
+            {
+                _lastPtpY = -1;
+                _accumPtpY = 0;
+                return;
+            }
+
+            IntPtr ppData;
+            if (!_preparsedCache.TryGetValue(hDevice, out ppData))
+            {
+                uint ppSize = 0;
+                GetRawInputDeviceInfo(hDevice, 0x20000005, IntPtr.Zero, ref ppSize); // RIDI_PREPARSEDDATA
+                if (ppSize == 0) return;
+                ppData = Marshal.AllocHGlobal((int)ppSize);
+                if (GetRawInputDeviceInfo(hDevice, 0x20000005, ppData, ref ppSize) == uint.MaxValue)
+                {
+                    Marshal.FreeHGlobal(ppData);
+                    return;
+                }
+                _preparsedCache[hDevice] = ppData;
+
+                HIDP_CAPS caps;
+                if (HidP_GetCaps(ppData, out caps) == 0x00110000 && caps.NumberInputValueCaps > 0)
+                {
+                    ushort len = caps.NumberInputValueCaps;
+                    var vcaps = new HIDP_VALUE_CAPS[len];
+                    if (HidP_GetValueCaps(0, vcaps, ref len, ppData) == 0x00110000)
+                    {
+                        int minX = 0, maxX = 1, minY = 0, maxY = 1;
+                        for (int i = 0; i < len; i++)
+                        {
+                            if (vcaps[i].UsagePage == 0x01 && vcaps[i].UsageMin == 0x30) { minX = vcaps[i].LogicalMin; maxX = vcaps[i].LogicalMax; }
+                            if (vcaps[i].UsagePage == 0x01 && vcaps[i].UsageMin == 0x31) { minY = vcaps[i].LogicalMin; maxY = vcaps[i].LogicalMax; }
+                        }
+                        _rangeCache[hDevice] = new int[] { minX, maxX, minY, maxY };
+                    }
+                }
+            }
+
+            int[] ranges;
+            if (!_rangeCache.TryGetValue(hDevice, out ranges)) return;
+            if (ranges[1] <= ranges[0] || ranges[3] <= ranges[2]) return;
+
+            uint rawX, rawY;
+            if (HidP_GetUsageValue(0, 0x01, 0, 0x30, out rawX, ppData, report, reportLen) != 0x00110000) return;
+            if (HidP_GetUsageValue(0, 0x01, 0, 0x31, out rawY, ppData, report, reportLen) != 0x00110000) return;
+
+            double normX = (double)((int)rawX - ranges[0]) / (ranges[1] - ranges[0]);
+            double normY = (double)((int)rawY - ranges[2]) / (ranges[3] - ranges[2]);
+            if (normX < 0 || normX > 1 || normY < 0 || normY > 1) return;
+
+            string side = "";
+            if (normX <= 0.18) side = "left";
+            else if (normX >= 0.82) side = "right";
+            else
+            {
+                _lastPtpY = -1;
+                _accumPtpY = 0;
+                return;
+            }
+
+            DateTime now = DateTime.UtcNow;
+            if (_lastPtpY < 0 || (now - _lastPtpTime).TotalMilliseconds > 250)
+            {
+                _lastPtpY = normY;
+                _accumPtpY = 0;
+                _lastPtpTime = now;
+                return;
+            }
+
+            double dy = normY - _lastPtpY;
+            _lastPtpY = normY;
+            _lastPtpTime = now;
+            _accumPtpY += dy;
+
+            double stepThreshold = 0.045;
+            if (Math.Abs(_accumPtpY) >= stepThreshold)
+            {
+                string dir = _accumPtpY < 0 ? "up" : "down";
+                _accumPtpY = 0;
+                _winComboUsed = true;
+                if (side == "right")
+                {
+                    SendShortcut(new ushort[] { (ushort)(dir == "up" ? 0xAF : 0xAE) });
+                }
+                else
+                {
+                    Emit("{\"type\":\"ptp-edge\",\"side\":\"left\",\"dir\":\"" + dir + "\"}");
+                }
+            }
         }
 
         protected override void WndProc(ref Message m)
@@ -242,19 +427,29 @@ public class NovaHandler
             if (m.Msg == 0x00FF) // WM_INPUT
             {
                 uint dwSize = 0;
-                GetRawInputData(m.LParam, 0x10000003, IntPtr.Zero, ref dwSize, (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER)));
+                uint hdrSize = (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER));
+                GetRawInputData(m.LParam, 0x10000003, IntPtr.Zero, ref dwSize, hdrSize);
                 if (dwSize > 0)
                 {
                     IntPtr buffer = Marshal.AllocHGlobal((int)dwSize);
                     try
                     {
-                        if (GetRawInputData(m.LParam, 0x10000003, buffer, ref dwSize, (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER))) == dwSize)
+                        if (GetRawInputData(m.LParam, 0x10000003, buffer, ref dwSize, hdrSize) == dwSize)
                         {
                             var header = (RAWINPUTHEADER)Marshal.PtrToStructure(buffer, typeof(RAWINPUTHEADER));
-                            // Physical external mice have non-zero hDevice; Precision Touchpad synthesized scroll often has hDevice == Zero
-                            if (header.hDevice != IntPtr.Zero)
+                            if (header.dwType == 0 && header.hDevice != IntPtr.Zero)
                             {
                                 _lastRawMouseTime = DateTime.UtcNow;
+                            }
+                            else if (header.dwType == 2 && header.hDevice != IntPtr.Zero && dwSize > hdrSize + 8)
+                            {
+                                var rawHid = (RAWHID)Marshal.PtrToStructure(IntPtr.Add(buffer, (int)hdrSize), typeof(RAWHID));
+                                if (rawHid.dwSizeHid > 0 && rawHid.dwCount > 0)
+                                {
+                                    byte[] report = new byte[rawHid.dwSizeHid];
+                                    Marshal.Copy(IntPtr.Add(buffer, (int)hdrSize + Marshal.SizeOf(typeof(RAWHID))), report, 0, (int)rawHid.dwSizeHid);
+                                    ProcessTouchpadReport(header.hDevice, report, rawHid.dwSizeHid);
+                                }
                             }
                         }
                     }
