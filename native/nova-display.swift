@@ -31,7 +31,11 @@ descriptor.sizeInMillimeters = CGSize(width: Double(width) * 0.26, height: Doubl
 descriptor.productID = 0x1337
 descriptor.vendorID = 0x1337
 descriptor.serialNum = 0x0001
-descriptor.queue = DispatchQueue.main
+descriptor.redPrimary = CGPoint(x: 0.680, y: 0.320)
+descriptor.greenPrimary = CGPoint(x: 0.265, y: 0.690)
+descriptor.bluePrimary = CGPoint(x: 0.150, y: 0.060)
+descriptor.whitePoint = CGPoint(x: 0.3125, y: 0.3291)
+descriptor.queue = DispatchQueue.global(qos: .userInteractive)
 descriptor.terminationHandler = { _, _ in
     logStderr(["status": "terminated"])
     exit(0)

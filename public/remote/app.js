@@ -370,7 +370,10 @@
   /* ---- Virtual Screen (Fase 3) ---- */
   var screenOverlay = document.getElementById('screen-overlay');
   var screenImg = document.getElementById('screen-stream');
+  var previewBox = document.getElementById('screen-preview-box');
+  var previewImg = document.getElementById('screen-preview-img');
   var rightClickMode = false;
+  var streamActiveUrl = '';
 
   function openScreenOverlay() {
     screenImg.src = '/api/screen/stream?t=' + (new Date().getTime());
@@ -382,8 +385,8 @@
     screenImg.src = '';
   }
 
-  function sendScreenInput(type, clientX, clientY) {
-    var rect = screenImg.getBoundingClientRect();
+  function sendScreenInputFromEl(el, type, clientX, clientY) {
+    var rect = el.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
     var nx = (clientX - rect.left) / rect.width;
     var ny = (clientY - rect.top) / rect.height;
@@ -422,8 +425,14 @@
   screenImg.addEventListener('click', function (e) {
     var type = rightClickMode ? 'rightClick' : 'click';
     rightClickMode = false;
-    sendScreenInput(type, e.clientX, e.clientY);
+    sendScreenInputFromEl(screenImg, type, e.clientX, e.clientY);
   });
+
+  if (previewImg) {
+    previewImg.addEventListener('click', function (e) {
+      sendScreenInputFromEl(previewImg, 'click', e.clientX, e.clientY);
+    });
+  }
 
   /* ---- Render State ---- */
   function renderState(state) {
@@ -437,12 +446,26 @@
         btnVirtual.innerHTML = 'Detener Escritorio Extendido';
         btnVirtual.className = 'deck-btn deck-btn-rose full-btn';
         btnOpenScreen.className = 'deck-btn deck-btn-emerald full-btn';
-        vStatus.innerHTML = 'Activo (' + (vdisp.resolution || '1024x600') + ')';
+        vStatus.innerHTML = 'Activo (' + (vdisp.resolution || '1024x600') + ') — Tocá la vista para hacer clic';
+        if (previewBox && previewImg) {
+          previewBox.className = 'screen-preview-box';
+          if (!streamActiveUrl) {
+            streamActiveUrl = '/api/screen/stream?p=' + (new Date().getTime());
+            previewImg.src = streamActiveUrl;
+          }
+        }
       } else {
         btnVirtual.innerHTML = 'Activar Escritorio Extendido';
         btnVirtual.className = 'deck-btn deck-btn-cyan full-btn';
         btnOpenScreen.className = 'deck-btn deck-btn-emerald full-btn hidden';
         vStatus.innerHTML = 'Inactivo';
+        if (previewBox && previewImg) {
+          previewBox.className = 'screen-preview-box hidden';
+          if (streamActiveUrl) {
+            streamActiveUrl = '';
+            previewImg.src = '';
+          }
+        }
       }
     }
     var metrics = state.metrics || state.system || {};
