@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>MOUSE FIX · Web Deck</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- LOGIN VIEW -->
+  <div id="login-view" class="view">
+    <div class="login-wrap">
+      <div class="login-card">
+        <div class="brand-badge">MOUSE FIX</div>
+        <h1 class="login-title">Web Deck</h1>
+        <p class="login-subtitle">Ingresa el PIN mostrado en tu Mac</p>
+
+        <div id="pin-dots" class="pin-dots">
+          <span class="pin-dot"></span>
+          <span class="pin-dot"></span>
+          <span class="pin-dot"></span>
+          <span class="pin-dot"></span>
+        </div>
+
+        <div id="login-error" class="login-error"></div>
+
+        <div id="keypad" class="keypad">
+          <button type="button" class="key-btn" data-key="1">1</button>
+          <button type="button" class="key-btn" data-key="2">2</button>
+          <button type="button" class="key-btn" data-key="3">3</button>
+          <button type="button" class="key-btn" data-key="4">4</button>
+          <button type="button" class="key-btn" data-key="5">5</button>
+          <button type="button" class="key-btn" data-key="6">6</button>
+          <button type="button" class="key-btn" data-key="7">7</button>
+          <button type="button" class="key-btn" data-key="8">8</button>
+          <button type="button" class="key-btn" data-key="9">9</button>
+          <button type="button" class="key-btn key-fn" data-key="back">&#9003;</button>
+          <button type="button" class="key-btn" data-key="0">0</button>
+          <button type="button" class="key-btn key-enter" data-key="enter">Entrar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN DECK VIEW -->
+  <div id="deck-view" class="view hidden">
+    <!-- TOP BAR -->
+    <div class="topbar">
+      <div class="topbar-left">
+        <span class="brand-pill">MOUSE FIX</span>
+        <span id="topbar-clock" class="topbar-clock">--:--</span>
+        <span id="topbar-alert" class="alert-pill hidden">ALERTA</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" id="btn-keep-awake" class="top-btn" title="Mantener pantalla encendida">Awake: OFF</button>
+        <button type="button" id="btn-logout" class="top-btn top-btn-danger">Salir</button>
+      </div>
+    </div>
+
+    <!-- TAB NAVIGATION -->
+    <div id="tab-nav" class="tab-nav">
+      <button type="button" class="tab-btn active" data-tab="inicio">Inicio</button>
+      <button type="button" class="tab-btn" data-tab="controles">Controles</button>
+      <button type="button" class="tab-btn" data-tab="productividad">Productividad</button>
+      <button type="button" class="tab-btn" data-tab="monitores">Monitores</button>
+    </div>
+
+    <!-- TAB PANELS -->
+    <div class="deck-content">
+      <!-- TAB 1: INICIO -->
+      <div id="tab-inicio" class="tab-panel">
+        <!-- Clock + Weather -->
+        <div class="card hero-card">
+          <div class="hero-left">
+            <div id="hero-time" class="hero-time">--:--:--</div>
+            <div id="hero-date" class="hero-date">Cargando fecha...</div>
+          </div>
+          <div class="hero-right">
+            <div class="weather-main">
+              <span id="weather-emoji" class="weather-emoji">&#9728;&#65039;</span>
+              <span id="weather-temp" class="weather-temp">--&deg;</span>
+            </div>
+            <div id="weather-label" class="weather-label">Sin datos de clima</div>
+          </div>
+        </div>
+
+        <!-- System Metrics 2x2 -->
+        <div class="grid-row">
+          <div class="grid-col-2">
+            <div class="card metric-card">
+              <div class="metric-label">CPU</div>
+              <div id="metric-cpu" class="metric-value text-cyan">0%</div>
+              <div class="progress-track">
+                <div id="bar-cpu" class="progress-fill bg-cyan" style="width: 0%;"></div>
+              </div>
+            </div>
+          </div>
+          <div class="grid-col-2">
+            <div class="card metric-card">
+              <div class="metric-label">RAM</div>
+              <div id="metric-ram" class="metric-value text-violet">0%</div>
+              <div class="progress-track">
+                <div id="bar-ram" class="progress-fill bg-violet" style="width: 0%;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-row">
+          <div class="grid-col-2">
+            <div class="card metric-card">
+              <div class="metric-label">Bater&iacute;a</div>
+              <div id="metric-battery" class="metric-value text-emerald">100%</div>
+              <div id="metric-battery-sub" class="metric-sub">--</div>
+            </div>
+          </div>
+          <div class="grid-col-2">
+            <div class="card metric-card">
+              <div class="metric-label">Red</div>
+              <div id="metric-net-down" class="metric-net text-cyan">&#8595; 0 B/s</div>
+              <div id="metric-net-up" class="metric-net text-emerald">&#8593; 0 B/s</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Ping & Zabbix Summary Cards -->
+        <div class="grid-row">
+          <div class="grid-col-2">
+            <div id="summary-ping-card" class="card summary-card">
+              <div class="summary-header">
+                <span class="summary-title">Ping Monitor</span>
+                <span id="summary-ping-badge" class="status-dot dot-ok"></span>
+              </div>
+              <div id="summary-ping-main" class="summary-main">Sin destinos</div>
+              <div id="summary-ping-sub" class="summary-sub">0 activos</div>
+            </div>
+          </div>
+          <div class="grid-col-2">
+            <div id="summary-zabbix-card" class="card summary-card">
+              <div class="summary-header">
+                <span class="summary-title">Zabbix</span>
+                <span id="summary-zabbix-badge" class="status-dot dot-muted"></span>
+              </div>
+              <div id="summary-zabbix-main" class="summary-main">Sin alertas</div>
+              <div id="summary-zabbix-sub" class="summary-sub">Esperando datos</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: CONTROLES -->
+      <div id="tab-controles" class="tab-panel hidden">
+        <div class="card">
+          <div class="section-title">Multimedia y Volumen</div>
+          <div class="btn-grid-3">
+            <button type="button" class="deck-btn" data-action="media-prev">&#9198; Anterior</button>
+            <button type="button" class="deck-btn deck-btn-accent" data-action="media-play-pause">&#9199; Play/Pause</button>
+            <button type="button" class="deck-btn" data-action="media-next">&#9197; Siguiente</button>
+          </div>
+          <div class="btn-grid-3 mt-8">
+            <button type="button" class="deck-btn" data-action="vol-down">&#128265; Vol -</button>
+            <button type="button" class="deck-btn" data-action="vol-up">&#128266; Vol +</button>
+            <button type="button" class="deck-btn deck-btn-amber" data-action="vol-mute">&#128263; Mute</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Macros R&aacute;pidas</div>
+          <div class="btn-grid-3">
+            <button type="button" class="deck-btn deck-btn-cyan" data-action="optimize-chrome">Optimizar Chrome</button>
+            <button type="button" class="deck-btn deck-btn-emerald" data-action="capture-tendedero">Captura Tendedero</button>
+            <button type="button" class="deck-btn deck-btn-rose" data-action="lock-screen">Bloquear Mac</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Barra de Tareas</div>
+          <div id="dock-apps-list" class="dock-grid">
+            <div class="empty-state">No hay aplicaciones fijadas</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: PRODUCTIVIDAD -->
+      <div id="tab-productividad" class="tab-panel hidden">
+        <div class="card">
+          <div class="section-title">Cron&oacute;metro / Cuenta Regresiva</div>
+          <div id="countdown-display" class="countdown-display">05:00</div>
+          <div id="countdown-status" class="countdown-status">En pausa</div>
+
+          <div class="btn-grid-3 mt-8">
+            <button type="button" id="btn-cd-start" class="deck-btn deck-btn-emerald">Iniciar</button>
+            <button type="button" id="btn-cd-pause" class="deck-btn deck-btn-amber">Pausar</button>
+            <button type="button" id="btn-cd-reset" class="deck-btn">Reiniciar</button>
+          </div>
+
+          <div class="preset-row mt-8">
+            <button type="button" class="preset-btn" data-minutes="5">5m</button>
+            <button type="button" class="preset-btn" data-minutes="15">15m</button>
+            <button type="button" class="preset-btn" data-minutes="25">25m</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Recordatorios</div>
+          <form id="reminder-form" class="reminder-form">
+            <input type="text" id="reminder-time" class="input-field input-time" placeholder="HH:MM" maxlength="5" value="09:00">
+            <input type="text" id="reminder-text" class="input-field input-text" placeholder="Nuevo recordatorio..." maxlength="120">
+            <button type="submit" class="deck-btn deck-btn-cyan btn-add-rem">+</button>
+          </form>
+          <div id="reminders-list" class="reminders-list">
+            <div class="empty-state">Sin recordatorios</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: MONITORES -->
+      <div id="tab-monitores" class="tab-panel hidden">
+        <div class="card">
+          <div class="section-title">Ping Monitor</div>
+          <div id="ping-list" class="monitor-list">
+            <div class="empty-state">Sin destinos configurados</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Alarmas Zabbix</div>
+          <div id="zabbix-list" class="monitor-list">
+            <div class="empty-state">Sin problemas activos</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Pantalla Extendida</div>
+          <p class="screen-desc">Extiende tu escritorio macOS a este dispositivo con control t&aacute;ctil (Fase 3).</p>
+          <button type="button" id="btn-virtual-screen" class="deck-btn deck-btn-cyan full-btn">Pantalla Extendida (Pr&oacute;ximamente)</button>
+          <div id="virtual-screen-status" class="screen-status"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

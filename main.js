@@ -6,6 +6,8 @@ const fs = require('fs');
 const { getTopProcesses, killProcessSafe } = require('./lib/process-manager');
 const { createWeatherService } = require('./lib/weather-service');
 const { createPingManager } = require('./lib/ping-monitor');
+const { createRemoteServer } = require('./lib/remote-server');
+const { createMacActions } = require('./lib/mac-actions');
 const { getDateKey, shouldTriggerReminder } = require('./lib/clock-tools');
 const {
   isValidVideoFile,
@@ -65,6 +67,8 @@ const pingMonitor = createPingManager({
     }
   },
 });
+const macActions = createMacActions();
+let remoteServer = null;
 
 const MAX_ICON_CACHE = 60;
 
@@ -1051,6 +1055,7 @@ app.whenReady().then(() => {
   startMacWindowsPolling();
   startReminderLoop();
   applyWallpaperFromConfig();
+  initRemoteServer();
   createTray();
 });
 
@@ -1065,6 +1070,9 @@ app.on('activate', () => {
 app.on('before-quit', () => {
   app.isQuiting = true;
   pingMonitor.stopAll();
+  if (remoteServer) {
+    remoteServer.stop().catch(() => {});
+  }
   if (reminderLoopTimer) {
     clearInterval(reminderLoopTimer);
     reminderLoopTimer = null;
@@ -2262,6 +2270,198 @@ ipcMain.handle('countdown-pause', () => {
   return countdownState;
 });
 
+// ─── Web Deck Remote Server & Shared Helpers ──────────────────────────────────
+function addReminderItem(time, text) {
+  const cleanText = String(text || '').trim();
+  if (!/^\d{2}:\d{2}$/.test(String(time || '')) || !cleanText) {
+    return { ok: false, reminders: loadConfig().reminders || [] };
+  }
+  const list = [...(loadConfig().reminders || [])];
+  list.push({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    time: String(time),
+    text: cleanText,
+    enabled: true,
+    lastFiredDate: '',
+  });
+  list.sort((a, b) => a.time.localeCompare(b.time));
+  saveConfig({ reminders: list });
+  emitReminders(list);
+  return { ok: true, reminders: list };
+}
+
+function toggleReminderItem(id) {
+  const list = (loadConfig().reminders || []).map((r) =>
+    r.id === id ? { ...r, enabled: !r.enabled } : r
+  );
+  saveConfig({ reminders: list });
+  emitReminders(list);
+  return { ok: true, reminders: list };
+}
+
+function startCountdownTimer(durationMs) {
+  if (countdownTimer) clearInterval(countdownTimer);
+  const ms = typeof durationMs === 'number' && durationMs > 0 ? durationMs : countdownState.remainingMs;
+  if (ms <= 0) return getCountdownSnapshot();
+
+  countdownState = {
+    running: true,
+    remainingMs: ms,
+    totalMs: typeof durationMs === 'number' && durationMs > 0 ? durationMs : countdownState.totalMs,
+    endAt: Date.now() + ms,
+  };
+
+  countdownTimer = setInterval(() => {
+    const rem = Math.max(0, countdownState.endAt - Date.now());
+    if (rem <= 0) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+      countdownState = { ...countdownState, running: false, remainingMs: 0, endAt: null };
+      try {
+        if (Notification.isSupported()) {
+          new Notification({
+            title: '⏳ Cuenta Regresiva Finalizada',
+            body: 'El temporizador llegó a 00:00.',
+          }).show();
+        }
+      } catch {}
+    }
+    emitCountdown();
+  }, 250);
+
+  emitCountdown();
+  return getCountdownSnapshot();
+}
+
+function pauseCountdownTimer() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  const snap = getCountdownSnapshot();
+  countdownState = { ...snap, running: false, endAt: null };
+  emitCountdown();
+  return countdownState;
+}
+
+function resetCountdownTimer() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  countdownState = {
+    running: false,
+    remainingMs: countdownState.totalMs || 5 * 60 * 1000,
+    totalMs: countdownState.totalMs || 5 * 60 * 1000,
+    endAt: null,
+  };
+  emitCountdown();
+  return countdownState;
+}
+
+function getRemoteDeckState() {
+  const cfg = loadConfig();
+  const favs = (cfg.floatingBar?.favorites || []).map((f) => ({
+    name: f.name,
+    path: f.path,
+  }));
+  return {
+    now: Date.now(),
+    metrics: latestMetrics || {},
+    ping: pingMonitor.getState(),
+    weather: weatherService.getState ? weatherService.getState() : null,
+    reminders: cfg.reminders || [],
+    countdown: getCountdownSnapshot(),
+    dockApps: favs,
+    zabbix: null,
+    virtualDisplay: { active: false },
+  };
+}
+
+async function handleRemoteAction(action, payload = {}) {
+  switch (action) {
+    case 'capture-tendedero':
+      return new Promise((resolve) => {
+        execFile('/usr/sbin/screencapture', ['-x', '-c'], { timeout: 5000 }, (err) => {
+          if (err) return resolve({ ok: false, error: err.message });
+          resolve({ ok: true, message: 'Captura copiada al portapapeles / Tendedero' });
+        });
+      });
+    case 'launch-app':
+      return macActions.executeAction('open-app', payload);
+    case 'ping-start':
+      return pingMonitor.start(payload?.target);
+    case 'ping-stop':
+      return pingMonitor.stop(payload?.id);
+    case 'ping-select':
+      return pingMonitor.select(payload?.id);
+    case 'countdown-start':
+      return { ok: true, countdown: startCountdownTimer(Number(payload?.durationMs) || 0) };
+    case 'countdown-pause':
+      return { ok: true, countdown: pauseCountdownTimer() };
+    case 'countdown-reset':
+      return { ok: true, countdown: resetCountdownTimer() };
+    case 'reminder-toggle':
+      return toggleReminderItem(payload?.id);
+    case 'reminder-add':
+      return addReminderItem(payload?.time, payload?.text);
+    default:
+      return macActions.executeAction(action, payload);
+  }
+}
+
+function ensureRemoteServer() {
+  if (!remoteServer) {
+    const cfg = loadConfig();
+    const port = cfg.remoteServer?.port || 38420;
+    remoteServer = createRemoteServer({
+      port,
+      staticDir: path.join(__dirname, 'public', 'remote'),
+      getState: getRemoteDeckState,
+      onAction: handleRemoteAction,
+    });
+  }
+  return remoteServer;
+}
+
+async function initRemoteServer() {
+  const cfg = loadConfig();
+  if (cfg.remoteServer?.enabled) {
+    try {
+      await ensureRemoteServer().start();
+    } catch (err) {
+      console.error('Failed to start remote server:', err);
+    }
+  }
+}
+
+ipcMain.handle('remote-get-status', () => ensureRemoteServer().getStatus());
+
+ipcMain.handle('remote-toggle', async (event, enabled) => {
+  const srv = ensureRemoteServer();
+  const nextEnabled = typeof enabled === 'boolean' ? enabled : !srv.getStatus().running;
+  if (nextEnabled) {
+    await srv.start();
+  } else {
+    await srv.stop();
+  }
+  const cfg = loadConfig();
+  saveConfig({
+    remoteServer: {
+      ...(cfg.remoteServer || {}),
+      enabled: nextEnabled,
+      port: srv.getStatus().port || 38420,
+    },
+  });
+  return srv.getStatus();
+});
+
+ipcMain.handle('remote-regenerate-pin', () => {
+  const srv = ensureRemoteServer();
+  srv.regeneratePin();
+  return srv.getStatus();
+});
+
 ipcMain.handle('countdown-reset', () => {
   if (countdownTimer) {
     clearInterval(countdownTimer);
@@ -2275,4 +2475,196 @@ ipcMain.handle('countdown-reset', () => {
   };
   emitCountdown();
   return countdownState;
+});
+
+// ─── Web Deck Remote Server & Shared Helpers ──────────────────────────────────
+function addReminderItem(time, text) {
+  const cleanText = String(text || '').trim();
+  if (!/^\d{2}:\d{2}$/.test(String(time || '')) || !cleanText) {
+    return { ok: false, reminders: loadConfig().reminders || [] };
+  }
+  const list = [...(loadConfig().reminders || [])];
+  list.push({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    time: String(time),
+    text: cleanText,
+    enabled: true,
+    lastFiredDate: '',
+  });
+  list.sort((a, b) => a.time.localeCompare(b.time));
+  saveConfig({ reminders: list });
+  emitReminders(list);
+  return { ok: true, reminders: list };
+}
+
+function toggleReminderItem(id) {
+  const list = (loadConfig().reminders || []).map((r) =>
+    r.id === id ? { ...r, enabled: !r.enabled } : r
+  );
+  saveConfig({ reminders: list });
+  emitReminders(list);
+  return { ok: true, reminders: list };
+}
+
+function startCountdownTimer(durationMs) {
+  if (countdownTimer) clearInterval(countdownTimer);
+  const ms = typeof durationMs === 'number' && durationMs > 0 ? durationMs : countdownState.remainingMs;
+  if (ms <= 0) return getCountdownSnapshot();
+
+  countdownState = {
+    running: true,
+    remainingMs: ms,
+    totalMs: typeof durationMs === 'number' && durationMs > 0 ? durationMs : countdownState.totalMs,
+    endAt: Date.now() + ms,
+  };
+
+  countdownTimer = setInterval(() => {
+    const rem = Math.max(0, countdownState.endAt - Date.now());
+    if (rem <= 0) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+      countdownState = { ...countdownState, running: false, remainingMs: 0, endAt: null };
+      try {
+        if (Notification.isSupported()) {
+          new Notification({
+            title: '⏳ Cuenta Regresiva Finalizada',
+            body: 'El temporizador llegó a 00:00.',
+          }).show();
+        }
+      } catch {}
+    }
+    emitCountdown();
+  }, 250);
+
+  emitCountdown();
+  return getCountdownSnapshot();
+}
+
+function pauseCountdownTimer() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  const snap = getCountdownSnapshot();
+  countdownState = { ...snap, running: false, endAt: null };
+  emitCountdown();
+  return countdownState;
+}
+
+function resetCountdownTimer() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  countdownState = {
+    running: false,
+    remainingMs: countdownState.totalMs || 5 * 60 * 1000,
+    totalMs: countdownState.totalMs || 5 * 60 * 1000,
+    endAt: null,
+  };
+  emitCountdown();
+  return countdownState;
+}
+
+function getRemoteDeckState() {
+  const cfg = loadConfig();
+  const favs = (cfg.floatingBar?.favorites || []).map((f) => ({
+    name: f.name,
+    path: f.path,
+  }));
+  return {
+    now: Date.now(),
+    metrics: latestMetrics || {},
+    ping: pingMonitor.getState(),
+    weather: weatherService.getState ? weatherService.getState() : null,
+    reminders: cfg.reminders || [],
+    countdown: getCountdownSnapshot(),
+    dockApps: favs,
+    zabbix: null,
+    virtualDisplay: { active: false },
+  };
+}
+
+async function handleRemoteAction(action, payload = {}) {
+  switch (action) {
+    case 'capture-tendedero':
+      return new Promise((resolve) => {
+        execFile('/usr/sbin/screencapture', ['-x', '-c'], { timeout: 5000 }, (err) => {
+          if (err) return resolve({ ok: false, error: err.message });
+          resolve({ ok: true, message: 'Captura copiada al portapapeles / Tendedero' });
+        });
+      });
+    case 'launch-app':
+      return macActions.executeAction('open-app', payload);
+    case 'ping-start':
+      return pingMonitor.start(payload?.target);
+    case 'ping-stop':
+      return pingMonitor.stop(payload?.id);
+    case 'ping-select':
+      return pingMonitor.select(payload?.id);
+    case 'countdown-start':
+      return { ok: true, countdown: startCountdownTimer(Number(payload?.durationMs) || 0) };
+    case 'countdown-pause':
+      return { ok: true, countdown: pauseCountdownTimer() };
+    case 'countdown-reset':
+      return { ok: true, countdown: resetCountdownTimer() };
+    case 'reminder-toggle':
+      return toggleReminderItem(payload?.id);
+    case 'reminder-add':
+      return addReminderItem(payload?.time, payload?.text);
+    default:
+      return macActions.executeAction(action, payload);
+  }
+}
+
+function ensureRemoteServer() {
+  if (!remoteServer) {
+    const cfg = loadConfig();
+    const port = cfg.remoteServer?.port || 38420;
+    remoteServer = createRemoteServer({
+      port,
+      staticDir: path.join(__dirname, 'public', 'remote'),
+      getState: getRemoteDeckState,
+      onAction: handleRemoteAction,
+    });
+  }
+  return remoteServer;
+}
+
+async function initRemoteServer() {
+  const cfg = loadConfig();
+  if (cfg.remoteServer?.enabled) {
+    try {
+      await ensureRemoteServer().start();
+    } catch (err) {
+      console.error('Failed to start remote server:', err);
+    }
+  }
+}
+
+ipcMain.handle('remote-get-status', () => ensureRemoteServer().getStatus());
+
+ipcMain.handle('remote-toggle', async (event, enabled) => {
+  const srv = ensureRemoteServer();
+  const nextEnabled = typeof enabled === 'boolean' ? enabled : !srv.getStatus().running;
+  if (nextEnabled) {
+    await srv.start();
+  } else {
+    await srv.stop();
+  }
+  const cfg = loadConfig();
+  saveConfig({
+    remoteServer: {
+      ...(cfg.remoteServer || {}),
+      enabled: nextEnabled,
+      port: srv.getStatus().port || 38420,
+    },
+  });
+  return srv.getStatus();
+});
+
+ipcMain.handle('remote-regenerate-pin', () => {
+  const srv = ensureRemoteServer();
+  srv.regeneratePin();
+  return srv.getStatus();
 });

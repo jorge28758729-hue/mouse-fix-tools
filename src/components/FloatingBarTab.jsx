@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Plus, Trash2, LayoutTemplate, Monitor, Camera, Clock } from 'lucide-react';
+import { Sparkles, Plus, Trash2, LayoutTemplate, Monitor, Camera, Clock, Smartphone, RefreshCw } from 'lucide-react';
 import { CLOCK_STYLES } from './ClockWidget';
 
 const POSITIONS = [
@@ -48,10 +48,14 @@ export default function FloatingBarTab({ config, onUpdate }) {
   const TRIGGER_KEYS = isMac ? MAC_TRIGGER_KEYS : WIN_TRIGGER_KEYS;
   const [apps, setApps] = useState([]);
   const [search, setSearch] = useState('');
+  const [remoteStatus, setRemoteStatus] = useState(null);
 
   useEffect(() => {
     window.electronAPI?.listApps?.().then((res) => {
       if (Array.isArray(res)) setApps(res);
+    });
+    window.electronAPI?.getRemoteStatus?.().then((res) => {
+      if (res) setRemoteStatus(res);
     });
   }, []);
 
@@ -330,6 +334,67 @@ export default function FloatingBarTab({ config, onUpdate }) {
                 {st.label}
               </button>
             ))}
+          </div>
+        )}
+      </div>
+
+      {/* Control Remoto Web Deck */}
+      <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center">
+              <Smartphone size={18} className="text-emerald-400" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold">Web Deck Remoto (Celular / Android 4.4+)</h3>
+              <p className="text-xs text-white/45">
+                Controlá la Mac, monitores y macros desde cualquier navegador en tu red Wi-Fi con PIN aleatorio.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={async () => {
+              const res = await window.electronAPI?.toggleRemoteServer?.(!remoteStatus?.running);
+              if (res) setRemoteStatus(res);
+            }}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+              remoteStatus?.running ? 'bg-emerald-500 text-black' : 'bg-white/10 text-white/60'
+            }`}
+          >
+            {remoteStatus?.running ? 'Activo' : 'Desactivado'}
+          </button>
+        </div>
+
+        {remoteStatus?.running && (
+          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/5">
+            <div className="bg-white/5 border border-white/10 rounded-2xl p-3">
+              <div className="text-[10px] font-black uppercase text-white/45 tracking-widest mb-1">
+                URL en tu red local
+              </div>
+              <div className="font-mono text-xs font-bold text-cyan-300 select-all">
+                {remoteStatus.url}
+              </div>
+            </div>
+            <div className="bg-white/5 border border-white/10 rounded-2xl p-3 flex items-center justify-between">
+              <div>
+                <div className="text-[10px] font-black uppercase text-white/45 tracking-widest mb-0.5">
+                  PIN de acceso
+                </div>
+                <div className="font-mono text-lg font-black tracking-[0.25em] text-emerald-300">
+                  {remoteStatus.pin}
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  const res = await window.electronAPI?.regenerateRemotePin?.();
+                  if (res) setRemoteStatus(res);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-bold text-white"
+              >
+                <RefreshCw size={12} />
+                Nuevo PIN
+              </button>
+            </div>
           </div>
         )}
       </div>

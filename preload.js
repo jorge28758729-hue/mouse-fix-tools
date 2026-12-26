@@ -113,6 +113,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   startCountdown: (durationMs) => ipcRenderer.invoke('countdown-start', durationMs),
   pauseCountdown: () => ipcRenderer.invoke('countdown-pause'),
   resetCountdown: () => ipcRenderer.invoke('countdown-reset'),
+  getRemoteStatus: () => ipcRenderer.invoke('remote-get-status'),
+  toggleRemoteServer: (enabled) => ipcRenderer.invoke('remote-toggle', enabled),
+  regenerateRemotePin: () => ipcRenderer.invoke('remote-regenerate-pin'),
   onCountdownUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('countdown-update', subscription);
