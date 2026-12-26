@@ -46,12 +46,11 @@
 
   <!-- MAIN DECK VIEW -->
   <div id="deck-view" class="view hidden">
-    <!-- Dynamic Island / Glass Top Bar -->
+    <!-- Dynamic Island / Glass Top Bar (compact, no brand text) -->
     <header class="glass-pill topbar">
       <div class="topbar-left">
-        <span class="topbar-brand">MOUSE FIX</span>
         <span id="topbar-clock" class="topbar-clock">--:--</span>
-        <span id="topbar-weather" class="weather-pill hidden"></span>
+        <span id="topbar-weather" class="weather-pill clickable hidden"></span>
         <span id="topbar-alert" class="alert-pill hidden">ALERTA</span>
       </div>
 
@@ -63,6 +62,7 @@
       </nav>
 
       <div class="topbar-right">
+        <button type="button" id="btn-deck-fullscreen" class="top-btn" title="Pantalla completa">&#x26F6;</button>
         <button type="button" id="btn-keep-awake" class="top-btn" title="Mantener pantalla encendida">Awake</button>
         <button type="button" id="btn-logout" class="top-btn top-btn-danger">Salir</button>
       </div>
@@ -74,7 +74,7 @@
       <section id="tab-inicio" class="tab-panel bento-inicio">
         <!-- Col 1: Clock + Weather + System 2x2 -->
         <div class="bento-col">
-          <div class="glass-card hero-card">
+          <div id="hero-weather-card" class="glass-card hero-card clickable">
             <div class="hero-left">
               <div id="hero-time" class="hero-time">--:--:--</div>
               <div id="hero-date" class="hero-date">Cargando...</div>
@@ -255,12 +255,28 @@
       </section>
     </main>
 
-    <!-- FLOATING LIQUID GLASS DOCK (BARRA DE TAREAS CON EFECTOS) -->
-    <footer class="dock-wrapper">
+    <!-- FLOATING LIQUID GLASS DOCK (AUTO-HIDE) -->
+    <footer id="dock-wrapper" class="dock-wrapper">
       <div id="floating-dock" class="glass-pill floating-dock">
         <div class="empty-state">Cargando barra...</div>
       </div>
     </footer>
+
+    <!-- WEATHER 10-DAY + HOURLY MODAL -->
+    <div id="weather-modal" class="modal-backdrop hidden">
+      <div class="glass-card weather-modal-card">
+        <div class="modal-header">
+          <div>
+            <div id="wm-city" class="wm-title">Clima · 10 días</div>
+            <div class="wm-sub">Tocá un día para ver el pronóstico por hora</div>
+          </div>
+          <button type="button" id="btn-wm-close" class="mini-btn mini-btn-rose">Cerrar</button>
+        </div>
+        <div id="wm-days" class="wm-days-strip"></div>
+        <div id="wm-hourly-title" class="section-title mt-8">Por hora</div>
+        <div id="wm-hourly" class="wm-hourly-strip"></div>
+      </div>
+    </div>
 
     <!-- FULLSCREEN OVERLAY -->
     <div id="screen-overlay" class="screen-overlay hidden">

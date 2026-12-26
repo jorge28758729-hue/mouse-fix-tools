@@ -27,8 +27,13 @@
   const logoutBtn = document.getElementById('btn-logout');
   const tabNavEl = document.getElementById('tab-nav');
   const floatingDockEl = document.getElementById('floating-dock');
+  const dockWrapperEl = document.getElementById('dock-wrapper');
   const tendederoListEl = document.getElementById('tendedero-list');
   const toastEl = document.getElementById('toast');
+  const weatherModalEl = document.getElementById('weather-modal');
+  let dockHideTimer = null;
+  let latestWeatherData = null;
+  let selectedWeatherDayIdx = 0;
 
   const pad2 = (n) => (n < 10 ? `0${n}` : String(n));
 
@@ -202,6 +207,78 @@
     showLoginView('');
   });
 
+  /* ---- Auto-hide Floating Dock ---- */
+  function revealDock() {
+    if (!dockWrapperEl) return;
+    dockWrapperEl.classList.remove('dock-hidden');
+    if (dockHideTimer) clearTimeout(dockHideTimer);
+    dockHideTimer = setTimeout(() => {
+      dockWrapperEl.classList.add('dock-hidden');
+    }, 3500);
+  }
+  ['touchstart', 'pointerdown', 'mousemove', 'click'].forEach((evt) => {
+    document.addEventListener(evt, revealDock, { passive: true });
+  });
+
+  /* ---- Fullscreen Whole Deck ---- */
+  document.getElementById('btn-deck-fullscreen')?.addEventListener('click', () => {
+    const docEl = document.documentElement;
+    const isFs = document.fullscreenElement || document.webkitFullscreenElement;
+    try {
+      if (!isFs) {
+        (docEl.requestFullscreen || docEl.webkitRequestFullscreen)?.call(docEl);
+      } else {
+        (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+      }
+    } catch {}
+  });
+
+  /* ---- 10-Day & Hourly Weather Modal ---- */
+  function renderWeatherModal() {
+    const days = latestWeatherData?.daily || [];
+    const wmCity = document.getElementById('wm-city');
+    const wmDays = document.getElementById('wm-days');
+    const wmHourly = document.getElementById('wm-hourly');
+    const wmHourlyTitle = document.getElementById('wm-hourly-title');
+    wmCity.textContent = `${latestWeatherData?.city || 'Clima'} · 10 días`;
+    if (days.length === 0) {
+      wmDays.innerHTML = '<div class="empty-state">Cargando pronóstico...</div>';
+      wmHourly.innerHTML = '';
+      return;
+    }
+    if (selectedWeatherDayIdx >= days.length) selectedWeatherDayIdx = 0;
+    wmDays.innerHTML = days.map((d, idx) => {
+      const dateObj = new Date(`${d.date}T12:00:00`);
+      const label = idx === 0 ? 'Hoy' : dateObj.toLocaleDateString('es-AR', { weekday: 'short', day: 'numeric' });
+      return `<div class="wm-day-card${idx === selectedWeatherDayIdx ? ' active' : ''}" data-day-idx="${idx}"><div class="wm-day-name">${esc(label)}</div><div class="wm-day-emoji">${esc(d.emoji || '☀️')}</div><div class="wm-day-temps">${d.tempMax}° / <span style="opacity:.6">${d.tempMin}°</span></div></div>`;
+    }).join('');
+
+    const selDay = days[selectedWeatherDayIdx];
+    const hours = selDay?.hourly || [];
+    wmHourlyTitle.textContent = `Por hora (${selDay?.date || ''})`;
+    wmHourly.innerHTML = hours.length === 0
+      ? '<div class="empty-state">Sin datos por hora</div>'
+      : hours.map((h) => `<div class="wm-hour-card"><div class="wm-hour-time">${esc(h.time)}</div><div class="wm-day-emoji">${esc(h.emoji || '☀️')}</div><div class="wm-hour-temp">${h.temp}°</div><div class="wm-hour-rain">${h.precipProb > 0 ? `💧${h.precipProb}%` : ''}</div></div>`).join('');
+  }
+
+  function openWeatherModal() {
+    selectedWeatherDayIdx = 0;
+    renderWeatherModal();
+    weatherModalEl.classList.remove('hidden');
+  }
+
+  document.getElementById('hero-weather-card')?.addEventListener('click', openWeatherModal);
+  topbarWeatherEl?.addEventListener('click', openWeatherModal);
+  document.getElementById('btn-wm-close')?.addEventListener('click', () => weatherModalEl.classList.add('hidden'));
+  weatherModalEl?.addEventListener('click', (e) => {
+    if (e.target === weatherModalEl) weatherModalEl.classList.add('hidden');
+    const dayEl = e.target.closest('[data-day-idx]');
+    if (dayEl) {
+      selectedWeatherDayIdx = Number(dayEl.getAttribute('data-day-idx')) || 0;
+      renderWeatherModal();
+    }
+  });
+
   /* ---- Floating Liquid Glass Dock ---- */
   floatingDockEl.addEventListener('click', (e) => {
     const item = e.target.closest('[data-app-name]');
@@ -349,6 +426,7 @@
   function renderState(state = {}) {
     const metrics = state.metrics || {};
     const weather = state.weather;
+    latestWeatherData = weather || latestWeatherData;
     const ping = state.ping || {};
     const zabbix = state.zabbix || {};
     const countdown = state.countdown || {};

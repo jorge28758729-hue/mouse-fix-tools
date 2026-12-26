@@ -2435,23 +2435,38 @@ function serveTendederoImage(filePath, res) {
   fs.createReadStream(resolved).pipe(res);
 }
 
-function getRemoteDeckState() {
+async function getRemoteDeckState() {
   const cfg = loadConfig();
   const seen = new Set();
-  const dockApps = [];
+  const rawApps = [];
   const pushApp = (item) => {
     const name = String(item?.name || '').trim();
     const appPath = String(item?.path || '').trim();
     if (!name || seen.has(name.toLowerCase())) return;
     seen.add(name.toLowerCase());
-    let icon = appPath ? (iconCache.get(appPath) || '') : '';
-    if (!icon && appPath) {
-      getCachedFileIcon(appPath).catch(() => {});
-    }
-    dockApps.push({ name, path: appPath, icon });
+    rawApps.push({ name, path: appPath, icon: item?.icon || '' });
   };
   (cfg.floatingBar?.favorites || []).forEach(pushApp);
-  (openWindowsCache || []).forEach((w) => pushApp({ name: w.name || w.title, path: w.path || '' }));
+  (openWindowsCache || []).forEach((w) =>
+    pushApp({ name: w.processName || w.title || w.name, path: w.path || '', icon: w.icon || '' })
+  );
+
+  const dockApps = await Promise.all(
+    rawApps.slice(0, 16).map(async (item) => {
+      if (item.icon) return item;
+      let resolvedPath = item.path;
+      if (!resolvedPath || !fs.existsSync(resolvedPath)) {
+        const candidates = [
+          `/Applications/${item.name}.app`,
+          `/System/Applications/${item.name}.app`,
+          `/System/Applications/Utilities/${item.name}.app`,
+        ];
+        resolvedPath = candidates.find((c) => fs.existsSync(c)) || '';
+      }
+      const icon = resolvedPath ? await getCachedFileIcon(resolvedPath) : '';
+      return { name: item.name, path: resolvedPath || item.path, icon };
+    })
+  );
 
   let w = weatherService.getCachedWeather ? weatherService.getCachedWeather() : null;
   if (!w) {
@@ -2463,6 +2478,7 @@ function getRemoteDeckState() {
         temp: w.current.temp,
         emoji: w.current.emoji,
         label: w.current.label,
+        daily: Array.isArray(w.daily) ? w.daily : [],
       }
     : null;
 
@@ -2473,7 +2489,7 @@ function getRemoteDeckState() {
     weather: weatherSummary,
     reminders: cfg.reminders || [],
     countdown: getCountdownSnapshot(),
-    dockApps: dockApps.slice(0, 16),
+    dockApps,
     tendedero: readTendederoItems(),
     zabbix: zabbixService.getState(),
     virtualDisplay: virtualDisplay.getState(),
