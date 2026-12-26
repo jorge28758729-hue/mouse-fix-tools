@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Plus, Trash2, LayoutTemplate, Monitor, Camera, Clock } from 'lucide-react';
+import { Sparkles, Plus, Trash2, LayoutTemplate, Monitor, Camera, Clock, Smartphone, RefreshCw, AlertTriangle } from 'lucide-react';
 import { CLOCK_STYLES } from './ClockWidget';
 
 const POSITIONS = [
@@ -27,7 +27,7 @@ const CLICK_PRESETS = [
   { id: 'bounce', label: 'Salto Elástico' },
 ];
 
-const TRIGGER_KEYS = [
+const WIN_TRIGGER_KEYS = [
   { id: 'lwin', label: 'Tecla Windows' },
   { id: 'ralt', label: 'Alt Derecho (AltGr)' },
   { id: 'rctrl', label: 'Ctrl Derecho' },
@@ -35,13 +35,40 @@ const TRIGGER_KEYS = [
   { id: 'ctrl-space', label: 'Ctrl + Espacio' },
 ];
 
+const MAC_TRIGGER_KEYS = [
+  { id: 'lwin', label: 'Tecla Command (⌘)' },
+  { id: 'ralt', label: 'Option Derecho (⌥)' },
+  { id: 'rctrl', label: 'Control Derecho (⌃)' },
+  { id: 'fn', label: 'Tecla Fn' },
+  { id: 'ctrl-space', label: 'Control + Espacio' },
+];
+
 export default function FloatingBarTab({ config, onUpdate }) {
+  const isMac = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac');
+  const TRIGGER_KEYS = isMac ? MAC_TRIGGER_KEYS : WIN_TRIGGER_KEYS;
   const [apps, setApps] = useState([]);
   const [search, setSearch] = useState('');
+  const [remoteStatus, setRemoteStatus] = useState(null);
+  const [zabbixCfg, setZabbixCfg] = useState({
+    enabled: false,
+    url: '',
+    username: '',
+    password: '',
+    hasPassword: false,
+    pollIntervalSec: 30,
+    allowInsecureTls: false,
+  });
+  const [zabbixFeedback, setZabbixFeedback] = useState('');
 
   useEffect(() => {
     window.electronAPI?.listApps?.().then((res) => {
       if (Array.isArray(res)) setApps(res);
+    });
+    window.electronAPI?.getRemoteStatus?.().then((res) => {
+      if (res) setRemoteStatus(res);
+    });
+    window.electronAPI?.getZabbixConfig?.().then((cfg) => {
+      if (cfg) setZabbixCfg((prev) => ({ ...prev, ...cfg, password: '' }));
     });
   }, []);
 
@@ -131,7 +158,9 @@ export default function FloatingBarTab({ config, onUpdate }) {
         </div>
 
         <div className="flex items-center justify-between pt-2 border-t border-white/5">
-          <span className="text-xs text-white/75 font-semibold">Mostrar Botón de Windows (Menú Inicio)</span>
+          <span className="text-xs text-white/75 font-semibold">
+            {isMac ? 'Mostrar Botón de Launchpad / Inicio' : 'Mostrar Botón de Windows (Menú Inicio)'}
+          </span>
           <button
             onClick={() => onUpdate({ showStartButton: !config?.showStartButton })}
             className={`px-3 py-1 rounded-lg text-xs font-bold ${
@@ -154,20 +183,22 @@ export default function FloatingBarTab({ config, onUpdate }) {
           </button>
         </div>
 
-        <div className="flex items-center justify-between">
-          <div>
-            <span className="text-xs text-white/75 font-semibold block">Ocultar Barra de Tareas de Windows</span>
-            <span className="text-[10px] text-white/40">Se restaura automáticamente si desactivas esta opción o cierras MOUSE FIX.</span>
+        {!isMac && (
+          <div className="flex items-center justify-between">
+            <div>
+              <span className="text-xs text-white/75 font-semibold block">Ocultar Barra de Tareas de Windows</span>
+              <span className="text-[10px] text-white/40">Se restaura automáticamente si desactivas esta opción o cierras MOUSE FIX.</span>
+            </div>
+            <button
+              onClick={() => onUpdate({ hideWindowsTaskbar: !config?.hideWindowsTaskbar })}
+              className={`px-3 py-1 rounded-lg text-xs font-bold shrink-0 ${
+                config?.hideWindowsTaskbar ? 'bg-amber-500 text-black' : 'bg-white/10 text-white/50'
+              }`}
+            >
+              {config?.hideWindowsTaskbar ? 'Oculta' : 'Visible'}
+            </button>
           </div>
-          <button
-            onClick={() => onUpdate({ hideWindowsTaskbar: !config?.hideWindowsTaskbar })}
-            className={`px-3 py-1 rounded-lg text-xs font-bold shrink-0 ${
-              config?.hideWindowsTaskbar ? 'bg-amber-500 text-black' : 'bg-white/10 text-white/50'
-            }`}
-          >
-            {config?.hideWindowsTaskbar ? 'Oculta' : 'Visible'}
-          </button>
-        </div>
+        )}
       </div>
 
       {/* Ubicación de Barra y Tendedero */}
@@ -318,6 +349,170 @@ export default function FloatingBarTab({ config, onUpdate }) {
             ))}
           </div>
         )}
+      </div>
+
+      {/* Control Remoto Web Deck */}
+      <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center">
+              <Smartphone size={18} className="text-emerald-400" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold">Web Deck Remoto (Celular / Android 4.4+)</h3>
+              <p className="text-xs text-white/45">
+                Controlá la Mac, monitores y macros desde cualquier navegador en tu red Wi-Fi con PIN aleatorio.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={async () => {
+              const res = await window.electronAPI?.toggleRemoteServer?.(!remoteStatus?.running);
+              if (res) setRemoteStatus(res);
+            }}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+              remoteStatus?.running ? 'bg-emerald-500 text-black' : 'bg-white/10 text-white/60'
+            }`}
+          >
+            {remoteStatus?.running ? 'Activo' : 'Desactivado'}
+          </button>
+        </div>
+
+        {remoteStatus?.running && (
+          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/5">
+            <div className="bg-white/5 border border-white/10 rounded-2xl p-3 space-y-1">
+              <div className="text-[10px] font-black uppercase text-white/45 tracking-widest">
+                URL fija (.local recomendada para Agregar a Inicio)
+              </div>
+              <div className="font-mono text-xs font-bold text-emerald-300 select-all">
+                {remoteStatus.mdnsUrl || remoteStatus.url}
+              </div>
+              <div className="font-mono text-[10px] text-cyan-300/75 select-all">
+                IP: {remoteStatus.url}
+              </div>
+            </div>
+            <div className="bg-white/5 border border-white/10 rounded-2xl p-3 flex items-center justify-between">
+              <div>
+                <div className="text-[10px] font-black uppercase text-white/45 tracking-widest mb-0.5">
+                  PIN de acceso
+                </div>
+                <div className="font-mono text-lg font-black tracking-[0.25em] text-emerald-300">
+                  {remoteStatus.pin}
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  const res = await window.electronAPI?.regenerateRemotePin?.();
+                  if (res) setRemoteStatus(res);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-bold text-white"
+              >
+                <RefreshCw size={12} />
+                Nuevo PIN
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Integración Zabbix */}
+      <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-rose-500/15 border border-rose-500/25 flex items-center justify-center">
+              <AlertTriangle size={18} className="text-rose-400" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold">Integración Zabbix</h3>
+              <p className="text-xs text-white/45">
+                Recibí alarmas activas en la barra flotante, MonitorPopover y Web Deck móvil.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={async () => {
+              const next = { ...zabbixCfg, enabled: !zabbixCfg.enabled };
+              setZabbixCfg(next);
+              await window.electronAPI?.saveZabbixConfig?.(next);
+            }}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+              zabbixCfg.enabled ? 'bg-emerald-500 text-black' : 'bg-white/10 text-white/60'
+            }`}
+          >
+            {zabbixCfg.enabled ? 'Activa' : 'Desactivada'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/5">
+          <input
+            type="text"
+            value={zabbixCfg.url}
+            onChange={(e) => setZabbixCfg({ ...zabbixCfg, url: e.target.value })}
+            placeholder="http://192.168.1.50/zabbix"
+            className="col-span-3 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono outline-none"
+          />
+          <input
+            type="text"
+            value={zabbixCfg.username}
+            onChange={(e) => setZabbixCfg({ ...zabbixCfg, username: e.target.value })}
+            placeholder="Usuario Zabbix"
+            className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
+          />
+          <input
+            type="password"
+            value={zabbixCfg.password}
+            onChange={(e) => setZabbixCfg({ ...zabbixCfg, password: e.target.value })}
+            placeholder={zabbixCfg.hasPassword ? '•••••••• (guardada)' : 'Contraseña'}
+            className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
+          />
+          <input
+            type="number"
+            min={10}
+            max={300}
+            value={zabbixCfg.pollIntervalSec}
+            onChange={(e) => setZabbixCfg({ ...zabbixCfg, pollIntervalSec: Number(e.target.value) || 30 })}
+            placeholder="Intervalo (s)"
+            className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <label className="flex items-center gap-2 text-xs text-white/60 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={zabbixCfg.allowInsecureTls}
+              onChange={(e) => setZabbixCfg({ ...zabbixCfg, allowInsecureTls: e.target.checked })}
+            />
+            Permitir HTTPS autofirmado en red local
+          </label>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={async () => {
+                setZabbixFeedback('Probando conexión...');
+                const res = await window.electronAPI?.testZabbixConnection?.(zabbixCfg);
+                if (res?.ok) {
+                  setZabbixFeedback(`Conexión OK (${res.totalProblems} problema/s activo/s)`);
+                } else {
+                  setZabbixFeedback(`Error: ${res?.error || 'No se pudo conectar'}`);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-bold text-white"
+            >
+              Probar
+            </button>
+            <button
+              onClick={async () => {
+                const res = await window.electronAPI?.saveZabbixConfig?.(zabbixCfg);
+                setZabbixCfg((prev) => ({ ...prev, password: '', hasPassword: Boolean(prev.password || prev.hasPassword) }));
+                setZabbixFeedback(res?.lastError ? `Guardado (${res.lastError})` : 'Configuración Zabbix guardada');
+              }}
+              className="px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black text-xs font-bold"
+            >
+              Guardar
+            </button>
+          </div>
+        </div>
+        {zabbixFeedback && <div className="text-xs text-cyan-300 font-semibold">{zabbixFeedback}</div>}
       </div>
 
       {/* Aplicaciones Favoritas */}

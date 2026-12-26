@@ -6,7 +6,11 @@ const { getTopProcesses, killProcessSafe, formatBytesPerSec } = require('./lib/p
 const { createMetricsCollector } = require('./lib/windows-metrics');
 const { createTendederoStore } = require('./lib/tendedero-manager');
 const { createWeatherService } = require('./lib/weather-service');
-const { createPingMonitor } = require('./lib/ping-monitor');
+const { createPingManager } = require('./lib/ping-monitor');
+const { createRemoteServer } = require('./lib/remote-server');
+const { createWindowsActions } = require('./lib/windows-actions');
+const { createZabbixService } = require('./lib/zabbix-service');
+const { createWindowsScreenManager } = require('./lib/windows-screen');
 const { getDateKey, shouldTriggerReminder } = require('./lib/clock-tools');
 const {
   isValidVideoFile,
@@ -52,13 +56,26 @@ async function getCachedFileIcon(filePath) {
 }
 const tendederoStore = createTendederoStore(path.join(app.getPath('userData'), 'tendedero-captures'));
 const weatherService = createWeatherService();
-const pingMonitor = createPingMonitor({
+const pingMonitor = createPingManager({
   onUpdate: (pingState) => {
     if (popoverWindow && !popoverWindow.isDestroyed()) {
       popoverWindow.webContents.send('ping-update', pingState);
     }
     if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
       floatingBarWindow.webContents.send('ping-update', pingState);
+    }
+  },
+});
+const windowsActions = createWindowsActions();
+const windowsScreen = createWindowsScreenManager();
+let remoteServer = null;
+const zabbixService = createZabbixService({
+  onUpdate: (zState) => {
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('zabbix-update', zState);
+    }
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+      floatingBarWindow.webContents.send('zabbix-update', zState);
     }
   },
 });
@@ -1209,6 +1226,8 @@ app.whenReady().then(() => {
   startWindowsPolling();
   startReminderLoop();
   applyWallpaperFromConfig();
+  initRemoteServer();
+  initZabbixService();
 });
 
 app.on('activate', () => {
@@ -1218,7 +1237,10 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
   app.isQuiting = true;
-  pingMonitor.stop(false);
+  pingMonitor.stopAll();
+  if (remoteServer) remoteServer.stop().catch(() => {});
+  windowsScreen.stop();
+  zabbixService.stopPolling();
   sendNativeCommand({ cmd: 'set-taskbar-visible', enabled: true });
   if (metricsTimer) clearInterval(metricsTimer);
   if (tendederoTimer) clearInterval(tendederoTimer);
@@ -1713,7 +1735,10 @@ ipcMain.on('weather-hide-popover', () => {
 // ─── Ping Monitor IPCs ────────────────────────────────────────────────────────
 ipcMain.handle('ping-get-state', () => pingMonitor.getState());
 ipcMain.handle('ping-start', (event, target) => pingMonitor.start(target));
-ipcMain.handle('ping-stop', () => pingMonitor.stop(true));
+ipcMain.handle('ping-stop', (event, id) => pingMonitor.stop(id));
+ipcMain.handle('ping-stop-all', () => pingMonitor.stopAll());
+ipcMain.handle('ping-remove', (event, id) => pingMonitor.remove(id));
+ipcMain.handle('ping-select', (event, id) => pingMonitor.select(id));
 
 // ─── Reminders & Countdown ────────────────────────────────────────────────────
 let reminderLoopTimer = null;
@@ -2002,6 +2027,245 @@ ipcMain.handle('countdown-pause', () => {
   return countdownState;
 });
 
+// ─── Web Deck & Zabbix (Windows) ──────────────────────────────────────────────
+function serveTendederoImage(filePath, res) {
+  const allowedDir = path.resolve(app.getPath('userData'), 'tendedero-captures');
+  const resolved = path.resolve(String(filePath || ''));
+  if (!resolved.startsWith(allowedDir + path.sep) || !/\.(png|jpe?g)$/i.test(resolved) || !fs.existsSync(resolved)) {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'Imagen no encontrada' }));
+    return;
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': ext === '.png' ? 'image/png' : 'image/jpeg',
+    'Cache-Control': 'no-store',
+  });
+  fs.createReadStream(resolved).pipe(res);
+}
+
+async function getRemoteDeckState() {
+  const cfg = loadConfig();
+  const seen = new Set();
+  const rawApps = [];
+  const pushApp = (item) => {
+    const name = String(item?.name || '').trim();
+    const appPath = String(item?.path || '').trim();
+    if (!name || seen.has(name.toLowerCase())) return;
+    seen.add(name.toLowerCase());
+    rawApps.push({ name, path: appPath, icon: item?.icon || '' });
+  };
+  (cfg.floatingBar?.favorites || []).forEach(pushApp);
+  (openWindowsCache || []).forEach((w) =>
+    pushApp({ name: w.processName || w.title || w.name, path: w.path || '', icon: w.icon || '' })
+  );
+
+  const dockApps = await Promise.all(
+    rawApps.slice(0, 16).map(async (item) => {
+      if (item.icon) return item;
+      const icon = item.path ? await getCachedFileIcon(item.path) : '';
+      return { name: item.name, path: item.path, icon };
+    })
+  );
+
+  let w = weatherService.getCachedWeather ? weatherService.getCachedWeather() : null;
+  if (!w) weatherService.getWeather(false).catch(() => {});
+  const weatherSummary = w && w.current
+    ? {
+        city: w.city || '',
+        temp: w.current.temp,
+        emoji: w.current.emoji,
+        label: w.current.label,
+        daily: Array.isArray(w.daily) ? w.daily : [],
+      }
+    : null;
+
+  const captures = tendederoStore.listCaptures().slice(0, 24).map((c) => ({
+    id: c.id,
+    type: c.type,
+    text: c.text || '',
+    filePath: c.filePath || '',
+    fileName: c.fileName || path.basename(c.filePath || ''),
+    modifiedAt: c.createdAt || Date.now(),
+  }));
+
+  return {
+    now: Date.now(),
+    metrics: latestMetrics || {},
+    ping: pingMonitor.getState(),
+    weather: weatherSummary,
+    reminders: cfg.reminders || [],
+    countdown: getCountdownSnapshot(),
+    dockApps,
+    tendedero: captures,
+    zabbix: zabbixService.getState(),
+    virtualDisplay: windowsScreen.getState(),
+  };
+}
+
+async function handleRemoteAction(action, payload = {}) {
+  switch (action) {
+    case 'capture-tendedero':
+      try {
+        const sources = await require('electron').desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: { width: 1920, height: 1080 },
+        });
+        if (sources && sources[0]?.thumbnail && !sources[0].thumbnail.isEmpty()) {
+          tendederoStore.addImageBuffer(sources[0].thumbnail.toPNG());
+          emitTendederoUpdate();
+          return { ok: true, message: 'Captura agregada al Tendedero' };
+        }
+      } catch {}
+      return { ok: false, error: 'No se pudo capturar pantalla' };
+    case 'tendedero-copy':
+      if (payload?.text) {
+        clipboard.writeText(String(payload.text));
+        return { ok: true, message: 'Texto copiado al portapapeles' };
+      }
+      if (payload?.filePath && fs.existsSync(String(payload.filePath))) {
+        const img = nativeImage.createFromPath(String(payload.filePath));
+        if (!img.isEmpty()) {
+          clipboard.writeImage(img);
+          return { ok: true, message: 'Imagen copiada al portapapeles' };
+        }
+      }
+      return { ok: false, error: 'Sin contenido para copiar' };
+    case 'launch-app':
+      return windowsActions.executeAction('open-app', payload);
+    case 'ping-start':
+      return pingMonitor.start(payload?.target);
+    case 'ping-stop':
+      return pingMonitor.stop(payload?.id);
+    case 'ping-remove':
+      return pingMonitor.remove(payload?.id);
+    case 'ping-select':
+      return pingMonitor.select(payload?.id);
+    case 'countdown-start':
+      return { ok: true, countdown: { remainingMs: Number(payload?.durationMs) || 300000 } };
+    case 'countdown-pause':
+      if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+      countdownState = { ...getCountdownSnapshot(), running: false, endAt: null };
+      emitCountdown();
+      return { ok: true, countdown: countdownState };
+    case 'countdown-reset':
+      if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+      countdownState = { running: false, remainingMs: countdownState.totalMs || 300000, totalMs: countdownState.totalMs || 300000, endAt: null };
+      emitCountdown();
+      return { ok: true, countdown: countdownState };
+    case 'reminder-toggle': {
+      const list = (loadConfig().reminders || []).map((r) => (r.id === payload?.id ? { ...r, enabled: !r.enabled } : r));
+      saveConfig({ reminders: list });
+      emitReminders(list);
+      return { ok: true, reminders: list };
+    }
+    case 'reminder-add': {
+      const cleanText = String(payload?.text || '').trim();
+      if (!/^\d{2}:\d{2}$/.test(String(payload?.time || '')) || !cleanText) return { ok: false, error: 'Formato inválido' };
+      const list = [...(loadConfig().reminders || []), { id: `${Date.now()}`, time: String(payload.time), text: cleanText, enabled: true, lastFiredDate: '' }];
+      saveConfig({ reminders: list });
+      emitReminders(list);
+      return { ok: true, reminders: list };
+    }
+    case 'zabbix-refresh':
+      await zabbixService.refresh();
+      return { ok: true, zabbix: zabbixService.getState() };
+    case 'virtual-screen-toggle':
+      if (windowsScreen.getState().active) return windowsScreen.stop();
+      return windowsScreen.start({ resolution: payload?.resolution, fps: payload?.fps });
+    case 'virtual-screen-start':
+      return windowsScreen.start({ resolution: payload?.resolution, fps: payload?.fps });
+    case 'virtual-screen-stop':
+      return windowsScreen.stop();
+    default:
+      return windowsActions.executeAction(action, payload);
+  }
+}
+
+function ensureRemoteServer() {
+  if (!remoteServer) {
+    const cfg = loadConfig();
+    remoteServer = createRemoteServer({
+      port: cfg.remoteServer?.port || 38420,
+      staticDir: path.join(__dirname, 'public', 'remote'),
+      getState: getRemoteDeckState,
+      onAction: handleRemoteAction,
+      onScreenStream: (req, res) => windowsScreen.handleStreamRequest(req, res),
+      onScreenInput: (payload) => windowsScreen.sendInput(payload),
+      onTendederoImage: (filePath, res) => serveTendederoImage(filePath, res),
+    });
+  }
+  return remoteServer;
+}
+
+async function initRemoteServer() {
+  const cfg = loadConfig();
+  if (cfg.remoteServer?.enabled) {
+    try { await ensureRemoteServer().start(); } catch {}
+  }
+}
+
+ipcMain.handle('remote-get-status', () => ensureRemoteServer().getStatus());
+ipcMain.handle('remote-toggle', async (event, enabled) => {
+  const srv = ensureRemoteServer();
+  const nextEnabled = typeof enabled === 'boolean' ? enabled : !srv.getStatus().running;
+  if (nextEnabled) await srv.start();
+  else await srv.stop();
+  const cfg = loadConfig();
+  saveConfig({ remoteServer: { ...(cfg.remoteServer || {}), enabled: nextEnabled, port: srv.getStatus().port || 38420 } });
+  return srv.getStatus();
+});
+ipcMain.handle('remote-regenerate-pin', () => {
+  const srv = ensureRemoteServer();
+  srv.regeneratePin();
+  return srv.getStatus();
+});
+
+function initZabbixService() {
+  const z = loadConfig().zabbix || {};
+  zabbixService.configure(z);
+  if (z.enabled && z.url && z.username) zabbixService.startPolling();
+}
+
+ipcMain.handle('zabbix-get-state', () => zabbixService.getState());
+ipcMain.handle('zabbix-get-config', () => {
+  const z = loadConfig().zabbix || {};
+  return { enabled: Boolean(z.enabled), url: z.url || '', username: z.username || '', hasPassword: Boolean(z.password), pollIntervalSec: z.pollIntervalSec || 30, allowInsecureTls: Boolean(z.allowInsecureTls) };
+});
+ipcMain.handle('zabbix-save-config', async (event, nextZ = {}) => {
+  const prevZ = loadConfig().zabbix || {};
+  const merged = {
+    enabled: Boolean(nextZ.enabled),
+    url: String(nextZ.url || '').trim(),
+    username: String(nextZ.username || '').trim(),
+    password: typeof nextZ.password === 'string' && nextZ.password.length > 0 ? nextZ.password : prevZ.password || '',
+    pollIntervalSec: Number(nextZ.pollIntervalSec) || 30,
+    allowInsecureTls: Boolean(nextZ.allowInsecureTls),
+  };
+  saveConfig({ zabbix: merged });
+  zabbixService.configure(merged);
+  if (merged.enabled && merged.url && merged.username) {
+    await zabbixService.refresh();
+    zabbixService.startPolling();
+  } else {
+    zabbixService.stopPolling();
+  }
+  return zabbixService.getState();
+});
+ipcMain.handle('zabbix-test-connection', async (event, testCfg = {}) => {
+  const prevZ = loadConfig().zabbix || {};
+  return zabbixService.testConnection({
+    url: String(testCfg.url || prevZ.url || '').trim(),
+    username: String(testCfg.username || prevZ.username || '').trim(),
+    password: typeof testCfg.password === 'string' && testCfg.password.length > 0 ? testCfg.password : prevZ.password || '',
+    allowInsecureTls: typeof testCfg.allowInsecureTls === 'boolean' ? testCfg.allowInsecureTls : Boolean(prevZ.allowInsecureTls),
+  });
+});
+ipcMain.handle('zabbix-refresh', async () => {
+  await zabbixService.refresh();
+  return zabbixService.getState();
+});
+
 ipcMain.handle('countdown-reset', () => {
   if (countdownTimer) {
     clearInterval(countdownTimer);
@@ -2015,4 +2279,243 @@ ipcMain.handle('countdown-reset', () => {
   };
   emitCountdown();
   return countdownState;
+});
+
+// ─── Web Deck & Zabbix (Windows) ──────────────────────────────────────────────
+function serveTendederoImage(filePath, res) {
+  const allowedDir = path.resolve(app.getPath('userData'), 'tendedero-captures');
+  const resolved = path.resolve(String(filePath || ''));
+  if (!resolved.startsWith(allowedDir + path.sep) || !/\.(png|jpe?g)$/i.test(resolved) || !fs.existsSync(resolved)) {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'Imagen no encontrada' }));
+    return;
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': ext === '.png' ? 'image/png' : 'image/jpeg',
+    'Cache-Control': 'no-store',
+  });
+  fs.createReadStream(resolved).pipe(res);
+}
+
+async function getRemoteDeckState() {
+  const cfg = loadConfig();
+  const seen = new Set();
+  const rawApps = [];
+  const pushApp = (item) => {
+    const name = String(item?.name || '').trim();
+    const appPath = String(item?.path || '').trim();
+    if (!name || seen.has(name.toLowerCase())) return;
+    seen.add(name.toLowerCase());
+    rawApps.push({ name, path: appPath, icon: item?.icon || '' });
+  };
+  (cfg.floatingBar?.favorites || []).forEach(pushApp);
+  (openWindowsCache || []).forEach((w) =>
+    pushApp({ name: w.processName || w.title || w.name, path: w.path || '', icon: w.icon || '' })
+  );
+
+  const dockApps = await Promise.all(
+    rawApps.slice(0, 16).map(async (item) => {
+      if (item.icon) return item;
+      const icon = item.path ? await getCachedFileIcon(item.path) : '';
+      return { name: item.name, path: item.path, icon };
+    })
+  );
+
+  let w = weatherService.getCachedWeather ? weatherService.getCachedWeather() : null;
+  if (!w) weatherService.getWeather(false).catch(() => {});
+  const weatherSummary = w && w.current
+    ? {
+        city: w.city || '',
+        temp: w.current.temp,
+        emoji: w.current.emoji,
+        label: w.current.label,
+        daily: Array.isArray(w.daily) ? w.daily : [],
+      }
+    : null;
+
+  const captures = tendederoStore.listCaptures().slice(0, 24).map((c) => ({
+    id: c.id,
+    type: c.type,
+    text: c.text || '',
+    filePath: c.filePath || '',
+    fileName: c.fileName || path.basename(c.filePath || ''),
+    modifiedAt: c.createdAt || Date.now(),
+  }));
+
+  return {
+    now: Date.now(),
+    metrics: latestMetrics || {},
+    ping: pingMonitor.getState(),
+    weather: weatherSummary,
+    reminders: cfg.reminders || [],
+    countdown: getCountdownSnapshot(),
+    dockApps,
+    tendedero: captures,
+    zabbix: zabbixService.getState(),
+    virtualDisplay: windowsScreen.getState(),
+  };
+}
+
+async function handleRemoteAction(action, payload = {}) {
+  switch (action) {
+    case 'capture-tendedero':
+      try {
+        const sources = await require('electron').desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: { width: 1920, height: 1080 },
+        });
+        if (sources && sources[0]?.thumbnail && !sources[0].thumbnail.isEmpty()) {
+          tendederoStore.addImageBuffer(sources[0].thumbnail.toPNG());
+          emitTendederoUpdate();
+          return { ok: true, message: 'Captura agregada al Tendedero' };
+        }
+      } catch {}
+      return { ok: false, error: 'No se pudo capturar pantalla' };
+    case 'tendedero-copy':
+      if (payload?.text) {
+        clipboard.writeText(String(payload.text));
+        return { ok: true, message: 'Texto copiado al portapapeles' };
+      }
+      if (payload?.filePath && fs.existsSync(String(payload.filePath))) {
+        const img = nativeImage.createFromPath(String(payload.filePath));
+        if (!img.isEmpty()) {
+          clipboard.writeImage(img);
+          return { ok: true, message: 'Imagen copiada al portapapeles' };
+        }
+      }
+      return { ok: false, error: 'Sin contenido para copiar' };
+    case 'launch-app':
+      return windowsActions.executeAction('open-app', payload);
+    case 'ping-start':
+      return pingMonitor.start(payload?.target);
+    case 'ping-stop':
+      return pingMonitor.stop(payload?.id);
+    case 'ping-remove':
+      return pingMonitor.remove(payload?.id);
+    case 'ping-select':
+      return pingMonitor.select(payload?.id);
+    case 'countdown-start':
+      return { ok: true, countdown: { remainingMs: Number(payload?.durationMs) || 300000 } };
+    case 'countdown-pause':
+      if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+      countdownState = { ...getCountdownSnapshot(), running: false, endAt: null };
+      emitCountdown();
+      return { ok: true, countdown: countdownState };
+    case 'countdown-reset':
+      if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+      countdownState = { running: false, remainingMs: countdownState.totalMs || 300000, totalMs: countdownState.totalMs || 300000, endAt: null };
+      emitCountdown();
+      return { ok: true, countdown: countdownState };
+    case 'reminder-toggle': {
+      const list = (loadConfig().reminders || []).map((r) => (r.id === payload?.id ? { ...r, enabled: !r.enabled } : r));
+      saveConfig({ reminders: list });
+      emitReminders(list);
+      return { ok: true, reminders: list };
+    }
+    case 'reminder-add': {
+      const cleanText = String(payload?.text || '').trim();
+      if (!/^\d{2}:\d{2}$/.test(String(payload?.time || '')) || !cleanText) return { ok: false, error: 'Formato inválido' };
+      const list = [...(loadConfig().reminders || []), { id: `${Date.now()}`, time: String(payload.time), text: cleanText, enabled: true, lastFiredDate: '' }];
+      saveConfig({ reminders: list });
+      emitReminders(list);
+      return { ok: true, reminders: list };
+    }
+    case 'zabbix-refresh':
+      await zabbixService.refresh();
+      return { ok: true, zabbix: zabbixService.getState() };
+    case 'virtual-screen-toggle':
+      if (windowsScreen.getState().active) return windowsScreen.stop();
+      return windowsScreen.start({ resolution: payload?.resolution, fps: payload?.fps });
+    case 'virtual-screen-start':
+      return windowsScreen.start({ resolution: payload?.resolution, fps: payload?.fps });
+    case 'virtual-screen-stop':
+      return windowsScreen.stop();
+    default:
+      return windowsActions.executeAction(action, payload);
+  }
+}
+
+function ensureRemoteServer() {
+  if (!remoteServer) {
+    const cfg = loadConfig();
+    remoteServer = createRemoteServer({
+      port: cfg.remoteServer?.port || 38420,
+      staticDir: path.join(__dirname, 'public', 'remote'),
+      getState: getRemoteDeckState,
+      onAction: handleRemoteAction,
+      onScreenStream: (req, res) => windowsScreen.handleStreamRequest(req, res),
+      onScreenInput: (payload) => windowsScreen.sendInput(payload),
+      onTendederoImage: (filePath, res) => serveTendederoImage(filePath, res),
+    });
+  }
+  return remoteServer;
+}
+
+async function initRemoteServer() {
+  const cfg = loadConfig();
+  if (cfg.remoteServer?.enabled) {
+    try { await ensureRemoteServer().start(); } catch {}
+  }
+}
+
+ipcMain.handle('remote-get-status', () => ensureRemoteServer().getStatus());
+ipcMain.handle('remote-toggle', async (event, enabled) => {
+  const srv = ensureRemoteServer();
+  const nextEnabled = typeof enabled === 'boolean' ? enabled : !srv.getStatus().running;
+  if (nextEnabled) await srv.start();
+  else await srv.stop();
+  const cfg = loadConfig();
+  saveConfig({ remoteServer: { ...(cfg.remoteServer || {}), enabled: nextEnabled, port: srv.getStatus().port || 38420 } });
+  return srv.getStatus();
+});
+ipcMain.handle('remote-regenerate-pin', () => {
+  const srv = ensureRemoteServer();
+  srv.regeneratePin();
+  return srv.getStatus();
+});
+
+function initZabbixService() {
+  const z = loadConfig().zabbix || {};
+  zabbixService.configure(z);
+  if (z.enabled && z.url && z.username) zabbixService.startPolling();
+}
+
+ipcMain.handle('zabbix-get-state', () => zabbixService.getState());
+ipcMain.handle('zabbix-get-config', () => {
+  const z = loadConfig().zabbix || {};
+  return { enabled: Boolean(z.enabled), url: z.url || '', username: z.username || '', hasPassword: Boolean(z.password), pollIntervalSec: z.pollIntervalSec || 30, allowInsecureTls: Boolean(z.allowInsecureTls) };
+});
+ipcMain.handle('zabbix-save-config', async (event, nextZ = {}) => {
+  const prevZ = loadConfig().zabbix || {};
+  const merged = {
+    enabled: Boolean(nextZ.enabled),
+    url: String(nextZ.url || '').trim(),
+    username: String(nextZ.username || '').trim(),
+    password: typeof nextZ.password === 'string' && nextZ.password.length > 0 ? nextZ.password : prevZ.password || '',
+    pollIntervalSec: Number(nextZ.pollIntervalSec) || 30,
+    allowInsecureTls: Boolean(nextZ.allowInsecureTls),
+  };
+  saveConfig({ zabbix: merged });
+  zabbixService.configure(merged);
+  if (merged.enabled && merged.url && merged.username) {
+    await zabbixService.refresh();
+    zabbixService.startPolling();
+  } else {
+    zabbixService.stopPolling();
+  }
+  return zabbixService.getState();
+});
+ipcMain.handle('zabbix-test-connection', async (event, testCfg = {}) => {
+  const prevZ = loadConfig().zabbix || {};
+  return zabbixService.testConnection({
+    url: String(testCfg.url || prevZ.url || '').trim(),
+    username: String(testCfg.username || prevZ.username || '').trim(),
+    password: typeof testCfg.password === 'string' && testCfg.password.length > 0 ? testCfg.password : prevZ.password || '',
+    allowInsecureTls: typeof testCfg.allowInsecureTls === 'boolean' ? testCfg.allowInsecureTls : Boolean(prevZ.allowInsecureTls),
+  });
+});
+ipcMain.handle('zabbix-refresh', async () => {
+  await zabbixService.refresh();
+  return zabbixService.getState();
 });

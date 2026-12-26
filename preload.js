@@ -89,7 +89,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   getPingState: () => ipcRenderer.invoke('ping-get-state'),
   startPing: (target) => ipcRenderer.invoke('ping-start', target),
-  stopPing: () => ipcRenderer.invoke('ping-stop'),
+  stopPing: (id) => ipcRenderer.invoke('ping-stop', id),
+  stopAllPings: () => ipcRenderer.invoke('ping-stop-all'),
+  removePing: (id) => ipcRenderer.invoke('ping-remove', id),
+  selectPing: (id) => ipcRenderer.invoke('ping-select', id),
   onPingUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('ping-update', subscription);
@@ -108,6 +111,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   startCountdown: (durationMs) => ipcRenderer.invoke('countdown-start', durationMs),
   pauseCountdown: () => ipcRenderer.invoke('countdown-pause'),
   resetCountdown: () => ipcRenderer.invoke('countdown-reset'),
+  getRemoteStatus: () => ipcRenderer.invoke('remote-get-status'),
+  toggleRemoteServer: (enabled) => ipcRenderer.invoke('remote-toggle', enabled),
+  regenerateRemotePin: () => ipcRenderer.invoke('remote-regenerate-pin'),
+  getZabbixState: () => ipcRenderer.invoke('zabbix-get-state'),
+  getZabbixConfig: () => ipcRenderer.invoke('zabbix-get-config'),
+  saveZabbixConfig: (cfg) => ipcRenderer.invoke('zabbix-save-config', cfg),
+  testZabbixConnection: (cfg) => ipcRenderer.invoke('zabbix-test-connection', cfg),
+  refreshZabbix: () => ipcRenderer.invoke('zabbix-refresh'),
+  onZabbixUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('zabbix-update', subscription);
+    return () => ipcRenderer.removeListener('zabbix-update', subscription);
+  },
   onCountdownUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('countdown-update', subscription);

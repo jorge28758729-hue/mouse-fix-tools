@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Cpu, MemoryStick, Wifi, Search, X, Lock, Skull, Zap, ArrowDown, ArrowUp, RefreshCw, Activity,
-  Battery, BatteryCharging, Plug, HeartPulse, RotateCw, HardDrive, ExternalLink
+  Battery, BatteryCharging, Plug, HeartPulse, RotateCw, HardDrive, ExternalLink, AlertTriangle, Play, Square
 } from 'lucide-react';
 
 function formatSpeed(bps) {
@@ -160,21 +160,52 @@ function formatElapsed(sec) {
   return `${hh}:${mm}:${ss}`;
 }
 
-function PingPanel({ pingState, targetInput, setTargetInput, pingError, onStart, onStop }) {
-  const hist = pingState?.history || [];
+function PingPanel({
+  pingState,
+  targetInput,
+  setTargetInput,
+  pingError,
+  onStart,
+  onStop,
+  onStopAll,
+  onRemove,
+  onSelect,
+}) {
+  const items = pingState?.items || [];
+  const selected = items.find((i) => i.id === pingState?.selectedId) || items[0] || null;
+  const hist = selected?.history || [];
+  const hops = selected?.hops || [];
+  const diagnosis = selected?.diagnosis;
   const maxMs = Math.max(50, ...hist.map((h) => (h.ok && typeof h.ms === 'number' ? h.ms : 0)));
+
+  const diagStyle =
+    diagnosis?.level === 'error'
+      ? 'bg-rose-500/12 border-rose-400/30 text-rose-200'
+      : diagnosis?.level === 'warn'
+      ? 'bg-amber-500/12 border-amber-400/30 text-amber-200'
+      : diagnosis?.level === 'ok'
+      ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-200'
+      : 'bg-sky-500/12 border-sky-400/30 text-sky-200';
 
   return (
     <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-3 space-y-2.5">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] font-bold uppercase tracking-wider text-white/60 flex items-center gap-1.5">
-          <Activity size={12} className="text-emerald-400" />
-          Monitor de Ping
+          <Activity size={12} className={pingState?.hasAnyAlert ? 'text-rose-400 animate-pulse' : 'text-emerald-400'} />
+          Monitor de Ping &amp; Ruta
+          {pingState?.hasAnyAlert && (
+            <span className="px-1.5 py-0.5 rounded-full bg-rose-500/25 border border-rose-400/50 text-rose-200 text-[9px] font-bold">
+              {pingState.alertCount} ALERTA
+            </span>
+          )}
         </span>
-        {pingState?.active && (
-          <span className="text-[10px] font-mono text-emerald-300 tabular-nums">
-            ⏱ {formatElapsed(pingState.elapsedSec)}
-          </span>
+        {pingState?.activeCount > 1 && (
+          <button
+            onClick={onStopAll}
+            className="text-[10px] font-bold text-rose-300 hover:text-rose-200 cursor-pointer"
+          >
+            Detener todos
+          </button>
         )}
       </div>
 
@@ -184,72 +215,241 @@ function PingPanel({ pingState, targetInput, setTargetInput, pingError, onStart,
           value={targetInput}
           onChange={(e) => setTargetInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !pingState?.active) onStart();
+            if (e.key === 'Enter') onStart(targetInput);
           }}
-          disabled={Boolean(pingState?.active)}
           placeholder="8.8.8.8 o google.com"
-          className="flex-1 bg-black/35 border border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono outline-none disabled:opacity-60"
+          className="flex-1 bg-black/35 border border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono outline-none"
         />
-        {pingState?.active ? (
-          <button
-            onClick={onStop}
-            className="px-3 py-1.5 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/40 text-rose-200 text-[11px] font-bold cursor-pointer"
-          >
-            Detener
-          </button>
-        ) : (
-          <button
-            onClick={onStart}
-            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-[11px] font-bold cursor-pointer"
-          >
-            Iniciar
-          </button>
-        )}
+        <button
+          onClick={() => onStart(targetInput)}
+          className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-[11px] font-bold cursor-pointer shrink-0"
+        >
+          {items.length > 0 ? '+ Agregar' : 'Iniciar'}
+        </button>
       </div>
 
       {pingError && <div className="text-[10px] text-rose-400 font-semibold">{pingError}</div>}
 
-      {hist.length > 0 && (
-        <div className="h-14 w-full bg-black/30 border border-white/5 rounded-xl p-1.5 flex items-end gap-[2px]">
-          {hist.map((item, idx) => {
-            const pct = item.ok ? Math.max(10, Math.min(100, Math.round((item.ms / maxMs) * 100))) : 100;
-            const colorClass = !item.ok
-              ? 'bg-rose-500/80'
-              : item.ms > 120
-              ? 'bg-amber-400'
-              : 'bg-emerald-400';
+      {items.length > 0 && (
+        <div className="space-y-1 max-h-32 overflow-y-auto custom-scrollbar pr-0.5">
+          {items.map((item) => {
+            const isSelected = selected?.id === item.id;
+            const alertBorder = item.hasAlert
+              ? 'bg-rose-500/22 border-rose-500/75 text-rose-100 shadow-[0_0_10px_rgba(244,63,94,0.25)]'
+              : item.active
+              ? 'bg-emerald-500/10 border-emerald-400/25 text-white'
+              : 'bg-black/25 border-white/10 text-white/70';
+            const selectedRing = isSelected
+              ? item.hasAlert
+                ? 'ring-1 ring-rose-300'
+                : 'ring-1 ring-cyan-400/80'
+              : '';
+
             return (
               <div
-                key={`${item.ts}-${idx}`}
-                title={item.ok ? `${item.ms} ms` : 'Perdido (Timeout)'}
-                style={{ height: `${pct}%` }}
-                className={`flex-1 rounded-t-sm transition-all ${colorClass}`}
-              />
+                key={item.id}
+                onClick={() => onSelect(item.id)}
+                className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl border text-[10px] cursor-pointer transition-all ${alertBorder} ${selectedRing}`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {item.hasAlert ? (
+                    <AlertTriangle size={12} className="text-rose-400 shrink-0 animate-pulse" />
+                  ) : (
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        item.active ? 'bg-emerald-400 animate-pulse' : 'bg-white/25'
+                      }`}
+                    />
+                  )}
+                  <span className="font-mono font-bold truncate">{item.target}</span>
+                  {item.hasAlert && item.alertReason && (
+                    <span className="px-1.5 py-0.5 rounded bg-rose-500/35 text-rose-100 text-[9px] font-bold shrink-0">
+                      {item.alertReason}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
+                  <span
+                    className={`font-bold ${
+                      item.hasAlert
+                        ? 'text-rose-200'
+                        : item.lastMs !== null && item.lastMs > 120
+                        ? 'text-amber-300'
+                        : 'text-emerald-300'
+                    }`}
+                  >
+                    {item.lastMs !== null ? `${item.lastMs}ms` : item.sent > 0 ? 'ERR' : '--'}
+                  </span>
+                  {item.active ? (
+                    <button
+                      title="Detener"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onStop(item.id);
+                      }}
+                      className="p-1 rounded-md bg-white/10 hover:bg-rose-500/35 text-white/80 cursor-pointer"
+                    >
+                      <Square size={9} />
+                    </button>
+                  ) : (
+                    <button
+                      title="Reanudar"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onStart(item.target);
+                      }}
+                      className="p-1 rounded-md bg-white/10 hover:bg-emerald-500/35 text-white/80 cursor-pointer"
+                    >
+                      <Play size={9} />
+                    </button>
+                  )}
+                  <button
+                    title="Quitar"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemove(item.id);
+                    }}
+                    className="p-1 rounded-md bg-white/5 hover:bg-rose-500/40 text-white/60 hover:text-white cursor-pointer"
+                  >
+                    <X size={10} />
+                  </button>
+                </div>
+              </div>
             );
           })}
         </div>
       )}
 
-      {(pingState?.sent > 0 || pingState?.active) && (
-        <div className="grid grid-cols-3 gap-1.5 text-[10px] tabular-nums">
-          <div className="bg-black/25 rounded-lg px-2 py-1">
-            <div className="text-white/40">Últ / Prom</div>
-            <div className="font-bold text-white">
-              {pingState.lastMs !== null ? `${pingState.lastMs}ms` : 'ERR'} / {pingState.avgMs !== null ? `${pingState.avgMs}ms` : '--'}
-            </div>
+      {selected && (
+        <div className="space-y-2 pt-1 border-t border-white/10">
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="font-mono font-bold text-cyan-300 truncate">
+              {selected.target}
+              {selected.isHostname && (
+                <span className={selected.dnsError ? 'text-rose-300' : 'text-white/60'}>
+                  {' '}→ {selected.dnsError ? 'Error DNS' : selected.resolvedIp || 'Resolviendo...'}
+                </span>
+              )}
+            </span>
+            {selected.active && (
+              <span className="font-mono text-emerald-300 tabular-nums shrink-0">
+                ⏱ {formatElapsed(selected.elapsedSec)}
+              </span>
+            )}
           </div>
-          <div className="bg-black/25 rounded-lg px-2 py-1">
-            <div className="text-white/40">Mín / Máx / Jit</div>
-            <div className="font-bold text-cyan-300">
-              {pingState.minMs ?? '--'}/{pingState.maxMs ?? '--'}/{pingState.jitterMs ?? 0}ms
+
+          {hist.length > 0 && (
+            <div className="h-12 w-full bg-black/30 border border-white/5 rounded-xl p-1.5 flex items-end gap-[2px]">
+              {hist.map((item, idx) => {
+                const pct = item.ok ? Math.max(10, Math.min(100, Math.round((item.ms / maxMs) * 100))) : 100;
+                const colorClass = !item.ok
+                  ? 'bg-rose-500/80'
+                  : item.ms > 120
+                  ? 'bg-amber-400'
+                  : 'bg-emerald-400';
+                return (
+                  <div
+                    key={`${item.ts}-${idx}`}
+                    title={item.ok ? `${item.ms} ms` : 'Perdido (Timeout)'}
+                    style={{ height: `${pct}%` }}
+                    className={`flex-1 rounded-t-sm transition-all ${colorClass}`}
+                  />
+                );
+              })}
             </div>
-          </div>
-          <div className="bg-black/25 rounded-lg px-2 py-1">
-            <div className="text-white/40">Env / Perd</div>
-            <div className={`font-bold ${pingState.lost > 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
-              {pingState.sent} / {pingState.lost} ({pingState.lossPct}%)
+          )}
+
+          {(selected.sent > 0 || selected.active) && (
+            <div className="grid grid-cols-3 gap-1.5 text-[10px] tabular-nums">
+              <div className="bg-black/25 rounded-lg px-2 py-1">
+                <div className="text-white/40">Últ / Prom</div>
+                <div className="font-bold text-white">
+                  {selected.lastMs !== null ? `${selected.lastMs}ms` : 'ERR'} / {selected.avgMs !== null ? `${selected.avgMs}ms` : '--'}
+                </div>
+              </div>
+              <div className="bg-black/25 rounded-lg px-2 py-1">
+                <div className="text-white/40">Mín / Máx / Jit</div>
+                <div className="font-bold text-cyan-300">
+                  {selected.minMs ?? '--'}/{selected.maxMs ?? '--'}/{selected.jitterMs ?? 0}ms
+                </div>
+              </div>
+              <div className="bg-black/25 rounded-lg px-2 py-1">
+                <div className="text-white/40">Env / Perd</div>
+                <div className={`font-bold ${selected.lost > 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+                  {selected.sent} / {selected.lost} ({selected.lossPct}%)
+                </div>
+              </div>
             </div>
-          </div>
+          )}
+
+          {diagnosis && (selected.active || selected.sent > 0 || selected.dnsError) && (
+            <div className={`border rounded-xl px-2.5 py-2 text-[10px] space-y-0.5 ${diagStyle}`}>
+              <div className="font-bold tracking-wide">{diagnosis.title}</div>
+              <div className="text-white/80 leading-snug">{diagnosis.detail}</div>
+            </div>
+          )}
+
+          {(hops.length > 0 || selected.traceStatus === 'discovering') && (
+            <div className="bg-black/25 border border-white/5 rounded-xl p-2 space-y-1.5">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="font-bold uppercase tracking-wider text-white/50">
+                  Traceroute (Saltos)
+                </span>
+                <span className="font-mono text-white/40">
+                  {selected.traceStatus === 'discovering' ? 'Trazando ruta...' : `${hops.length} saltos`}
+                </span>
+              </div>
+
+              <div className="max-h-32 overflow-y-auto custom-scrollbar space-y-1 pr-0.5">
+                <div className="grid grid-cols-[24px_1fr_76px_46px] gap-1 text-[9px] uppercase tracking-wider text-white/35 px-1">
+                  <span>#</span>
+                  <span>IP</span>
+                  <span className="text-right">Últ / Prom</span>
+                  <span className="text-right">Pérd</span>
+                </div>
+                {hops.map((h) => {
+                  const isDest = Boolean(selected.resolvedIp && h.ip === selected.resolvedIp);
+                  return (
+                    <div
+                      key={h.hop}
+                      className={`grid grid-cols-[24px_1fr_76px_46px] gap-1 items-center text-[10px] font-mono tabular-nums px-1 py-0.5 rounded ${
+                        isDest ? 'bg-emerald-500/10' : 'bg-white/[0.02]'
+                      }`}
+                    >
+                      <span className="text-white/45">{h.hop}</span>
+                      {h.silent ? (
+                        <span className="text-white/35 italic col-span-3">* Sin respuesta</span>
+                      ) : (
+                        <>
+                          <span className={`truncate ${isDest ? 'text-emerald-300 font-bold' : 'text-white/85'}`}>
+                            {h.ip}
+                          </span>
+                          <span className="text-right text-white/80">
+                            <span className={h.lastMs === null && h.sent > 0 ? 'text-rose-400' : ''}>
+                              {h.lastMs !== null ? `${h.lastMs}ms` : h.sent > 0 ? 'ERR' : '--'}
+                            </span>
+                            <span className="text-white/40">/{h.avgMs !== null ? `${h.avgMs}` : '--'}</span>
+                          </span>
+                          <span
+                            className={`text-right font-bold ${
+                              h.lossPct >= 10
+                                ? 'text-rose-300'
+                                : h.lossPct > 0
+                                ? 'text-amber-300'
+                                : 'text-emerald-300'
+                            }`}
+                          >
+                            {h.lossPct}%
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -261,6 +461,8 @@ const MonitorPopover = () => {
   const [pingState, setPingState] = useState(null);
   const [pingTarget, setPingTarget] = useState('8.8.8.8');
   const [pingError, setPingError] = useState('');
+  const [zabbixState, setZabbixState] = useState(null);
+  const [zabbixRefreshing, setZabbixRefreshing] = useState(false);
   const [metrics, setMetrics] = useState({
     downBps: 0,
     upBps: 0,
@@ -336,11 +538,18 @@ const MonitorPopover = () => {
     const offPing = window.electronAPI.onPingUpdate?.((p) => {
       if (p) setPingState(p);
     });
+    window.electronAPI.getZabbixState?.().then((z) => {
+      if (z) setZabbixState(z);
+    });
+    const offZabbix = window.electronAPI.onZabbixUpdate?.((z) => {
+      if (z) setZabbixState(z);
+    });
 
     return () => {
       offMetrics();
       offTab();
       offPing?.();
+      offZabbix?.();
     };
   }, []);
 
@@ -422,7 +631,7 @@ const MonitorPopover = () => {
 
         {/* Header + Segmented Tabs */}
         <div className="relative z-10 px-3 pt-3 pb-2.5 border-b border-white/10 flex items-center gap-1.5">
-          <div className="flex-1 grid grid-cols-4 gap-1 p-1 bg-white/[0.04] border border-white/10 rounded-xl">
+          <div className="flex-1 grid grid-cols-5 gap-1 p-1 bg-white/[0.04] border border-white/10 rounded-xl">
             <button
               onClick={() => setTab('cpu')}
               className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
@@ -455,14 +664,19 @@ const MonitorPopover = () => {
 
             <button
               onClick={() => setTab('net')}
-              className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
+              className={`relative flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
                 tab === 'net'
                   ? 'bg-white/12 text-white shadow-sm'
+                  : pingState?.hasAnyAlert
+                  ? 'text-rose-300 hover:text-rose-200'
                   : 'text-white/50 hover:text-white/80'
               }`}
             >
-              <Wifi size={12} className={tab === 'net' ? 'text-cyan-400' : ''} />
+              <Wifi size={12} className={pingState?.hasAnyAlert ? 'text-rose-400 animate-pulse' : tab === 'net' ? 'text-cyan-400' : ''} />
               <span>Red</span>
+              {pingState?.hasAnyAlert && (
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+              )}
             </button>
 
             <button
@@ -481,6 +695,23 @@ const MonitorPopover = () => {
               <span className={`tabular-nums text-[9.5px] ${tab === 'battery' ? batTheme.text : ''}`}>
                 {metrics.batteryPct ?? 100}%
               </span>
+            </button>
+
+            <button
+              onClick={() => setTab('zabbix')}
+              className={`relative flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
+                tab === 'zabbix'
+                  ? 'bg-white/12 text-white shadow-sm'
+                  : zabbixState?.hasAlert
+                  ? 'text-rose-300 hover:text-rose-200'
+                  : 'text-white/50 hover:text-white/80'
+              }`}
+            >
+              <AlertTriangle size={12} className={zabbixState?.hasAlert ? 'text-rose-400 animate-pulse' : tab === 'zabbix' ? 'text-emerald-400' : ''} />
+              <span>ZBX</span>
+              {zabbixState?.hasAlert && (
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+              )}
             </button>
           </div>
 
@@ -531,14 +762,26 @@ const MonitorPopover = () => {
               targetInput={pingTarget}
               setTargetInput={setPingTarget}
               pingError={pingError}
-              onStart={async () => {
+              onStart={async (targetVal) => {
                 setPingError('');
-                const res = await window.electronAPI?.startPing?.(pingTarget);
+                const res = await window.electronAPI?.startPing?.(targetVal ?? pingTarget);
                 if (res && !res.ok) setPingError(res.error || 'Error al iniciar ping.');
                 else if (res?.state) setPingState(res.state);
               }}
-              onStop={async () => {
-                const res = await window.electronAPI?.stopPing?.();
+              onStop={async (id) => {
+                const res = await window.electronAPI?.stopPing?.(id);
+                if (res?.state) setPingState(res.state);
+              }}
+              onStopAll={async () => {
+                const res = await window.electronAPI?.stopAllPings?.();
+                if (res?.state) setPingState(res.state);
+              }}
+              onRemove={async (id) => {
+                const res = await window.electronAPI?.removePing?.(id);
+                if (res?.state) setPingState(res.state);
+              }}
+              onSelect={async (id) => {
+                const res = await window.electronAPI?.selectPing?.(id);
                 if (res?.state) setPingState(res.state);
               }}
             />
@@ -652,6 +895,90 @@ const MonitorPopover = () => {
                 </span>
               </div>
             </div>
+          </div>
+        ) : tab === 'zabbix' ? (
+          <div className="relative z-10 flex-1 p-3.5 flex flex-col gap-3 overflow-y-auto custom-scrollbar">
+            <div className={`border rounded-2xl p-3.5 flex items-center justify-between ${
+              zabbixState?.hasAlert
+                ? 'bg-rose-500/15 border-rose-500/50'
+                : zabbixState?.lastError
+                ? 'bg-amber-500/12 border-amber-400/35'
+                : 'bg-white/[0.04] border-white/10'
+            }`}>
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                  Monitoreo Zabbix
+                </div>
+                <div className={`text-sm font-black mt-0.5 ${
+                  zabbixState?.hasAlert
+                    ? 'text-rose-200'
+                    : zabbixState?.connected
+                    ? 'text-emerald-300'
+                    : 'text-white/70'
+                }`}>
+                  {!zabbixState?.configured
+                    ? 'Sin configurar'
+                    : !zabbixState?.enabled
+                    ? 'Desactivado'
+                    : zabbixState.hasAlert
+                    ? `${zabbixState.totalProblems} Alarma(s) activa(s)`
+                    : zabbixState.lastError
+                    ? 'Error de conexión'
+                    : 'Todo operativo (0 alarmas)'}
+                </div>
+                {zabbixState?.lastError && (
+                  <div className="text-[10px] text-amber-200/80 mt-0.5">{zabbixState.lastError}</div>
+                )}
+              </div>
+              <button
+                onClick={async () => {
+                  setZabbixRefreshing(true);
+                  try {
+                    const next = await window.electronAPI?.refreshZabbix?.();
+                    if (next) setZabbixState(next);
+                  } finally {
+                    setZabbixRefreshing(false);
+                  }
+                }}
+                disabled={zabbixRefreshing}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white/80 cursor-pointer disabled:opacity-50"
+                title="Actualizar Zabbix"
+              >
+                <RefreshCw size={14} className={zabbixRefreshing ? 'animate-spin' : ''} />
+              </button>
+            </div>
+
+            {!zabbixState?.configured && (
+              <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 text-[11px] text-white/60 leading-relaxed">
+                Configurá la URL/IP, usuario y contraseña de Zabbix desde <strong className="text-white">Ajustes → Barra Flotante → Integración Zabbix</strong>.
+              </div>
+            )}
+
+            {zabbixState?.problems?.length > 0 && (
+              <div className="space-y-1.5">
+                {zabbixState.problems.map((p) => {
+                  const sevColor =
+                    p.severity >= 4
+                      ? 'bg-rose-500/20 border-rose-500/60 text-rose-100'
+                      : p.severity === 3
+                      ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
+                      : p.severity === 2
+                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-100'
+                      : 'bg-sky-500/15 border-sky-400/30 text-sky-100';
+                  return (
+                    <div key={p.eventid} className={`border rounded-xl p-2.5 space-y-1 ${sevColor}`}>
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-black/30">
+                          {p.severityLabel}
+                        </span>
+                        <span className="font-mono text-white/75 truncate">{p.host || 'Host'}</span>
+                      </div>
+                      <div className="text-[11px] font-semibold leading-snug">{p.name}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ) : (
           <div className="relative z-10 flex-1 flex flex-col min-h-0 p-3.5 gap-2.5">

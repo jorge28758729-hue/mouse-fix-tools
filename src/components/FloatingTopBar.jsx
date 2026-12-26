@@ -189,6 +189,7 @@ export default function FloatingTopBar() {
   const [tendederoCount, setTendederoCount] = useState(0);
   const [weather, setWeather] = useState(null);
   const [pingState, setPingState] = useState(null);
+  const [zabbixState, setZabbixState] = useState(null);
   const [clickedId, setClickedId] = useState('');
   const [hoveredLabel, setHoveredLabel] = useState(null); // { text, x, y }
   const [scrollIndicators, setScrollIndicators] = useState({ prev: false, next: false });
@@ -242,6 +243,9 @@ export default function FloatingTopBar() {
     window.electronAPI?.getPingState?.().then((p) => {
       if (p) setPingState(p);
     });
+    window.electronAPI?.getZabbixState?.().then((z) => {
+      if (z) setZabbixState(z);
+    });
 
     const offCfg = window.electronAPI?.onFloatingBarConfig?.((cfg) => {
       setConfig(cfg);
@@ -263,6 +267,9 @@ export default function FloatingTopBar() {
     const offPing = window.electronAPI?.onPingUpdate?.((p) => {
       if (p) setPingState(p);
     });
+    const offZabbix = window.electronAPI?.onZabbixUpdate?.((z) => {
+      if (z) setZabbixState(z);
+    });
 
     return () => {
       window.removeEventListener('resize', syncCanvas);
@@ -273,6 +280,7 @@ export default function FloatingTopBar() {
       if (offTend) offTend();
       if (offWeather) offWeather();
       if (offPing) offPing();
+      if (offZabbix) offZabbix();
     };
   }, []);
 
@@ -552,30 +560,50 @@ export default function FloatingTopBar() {
               <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
               <div className={`flex items-center gap-1.5 shrink-0 ${isVertical ? 'flex-col' : 'flex-row'}`}>
                 {config.metrics?.net !== false && (
-                  pingState?.active ? (
-                    <motion.button
-                      whileHover={hoverAnim}
-                      animate={getClickAnimate('m-net')}
-                      onMouseEnter={(e) =>
-                        showLabel(
-                          e,
-                          `Ping ${pingState.target}: ${pingState.lastMs !== null ? `${pingState.lastMs}ms` : 'TIMEOUT'} (Pérdida ${pingState.lossPct}%)`
-                        )
-                      }
-                      onMouseLeave={hideLabel}
-                      onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
-                      className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
-                        pingState.lastMs === null
-                          ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
-                          : pingState.lastMs > 120
-                          ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
-                          : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                      }`}
-                    >
-                      <Activity size={12} />
-                      <span>{pingState.lastMs !== null ? `${pingState.lastMs}ms` : 'ERR'}</span>
-                    </motion.button>
-                  ) : (
+                  pingState?.active ? (() => {
+                    const items = pingState.items || [];
+                    const activeItems = items.filter((i) => i.active);
+                    const primary = items.find((i) => i.id === pingState.selectedId) || activeItems[0] || items[0];
+                    const hasAlert = Boolean(pingState.hasAnyAlert);
+                    const tooltipText = items
+                      .filter((i) => i.active || i.hasAlert)
+                      .map((i) => {
+                        const icon = i.hasAlert ? '🔴' : '🟢';
+                        const msTxt = i.lastMs !== null ? `${i.lastMs}ms` : 'ERR';
+                        const extra = i.hasAlert && i.alertReason ? ` - ${i.alertReason}` : ` (${i.lossPct}% pérd)`;
+                        return `${icon} ${i.target}: ${msTxt}${extra}`;
+                      })
+                      .join(' | ');
+
+                    return (
+                      <motion.button
+                        whileHover={hoverAnim}
+                        animate={getClickAnimate('m-net')}
+                        onMouseEnter={(e) => showLabel(e, tooltipText || 'Monitor de Ping')}
+                        onMouseLeave={hideLabel}
+                        onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
+                        className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
+                          hasAlert
+                            ? 'bg-rose-500/30 border-rose-400/80 text-rose-100 animate-pulse'
+                            : primary?.lastMs > 120
+                            ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                            : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                        }`}
+                      >
+                        <Activity size={12} />
+                        <span>
+                          {hasAlert
+                            ? pingState.alertCount > 1
+                              ? `! ${pingState.alertCount} ERR`
+                              : 'ERR'
+                            : primary?.lastMs !== null && primary?.lastMs !== undefined
+                            ? `${primary.lastMs}ms`
+                            : 'PING'}
+                          {pingState.activeCount > 1 && !hasAlert ? ` · ${pingState.activeCount}` : ''}
+                        </span>
+                      </motion.button>
+                    );
+                  })() : (
                     <motion.button
                       whileHover={hoverAnim}
                       animate={getClickAnimate('m-net')}
@@ -588,6 +616,35 @@ export default function FloatingTopBar() {
                       <span>↓{formatShortBps(metrics.downBps)}</span>
                     </motion.button>
                   )
+                )}
+
+                {zabbixState?.enabled && (
+                  <motion.button
+                    whileHover={hoverAnim}
+                    animate={getClickAnimate('m-zbx')}
+                    onMouseEnter={(e) =>
+                      showLabel(
+                        e,
+                        zabbixState.hasAlert
+                          ? `Zabbix: ${zabbixState.totalProblems} alarma(s) (${zabbixState.criticalCount} críticas)`
+                          : zabbixState.lastError
+                          ? `Zabbix Error: ${zabbixState.lastError}`
+                          : 'Zabbix: Sin alarmas'
+                      )
+                    }
+                    onMouseLeave={hideLabel}
+                    onClick={(e) => triggerClickAnim('m-zbx', e, () => window.electronAPI?.openMonitorPopover?.('zabbix'))}
+                    className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
+                      zabbixState.hasAlert
+                        ? 'bg-rose-500/30 border-rose-400/80 text-rose-100 animate-pulse'
+                        : zabbixState.lastError
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                        : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                    }`}
+                  >
+                    <Activity size={12} />
+                    <span>{zabbixState.hasAlert ? `ZBX ${zabbixState.totalProblems}` : 'ZBX'}</span>
+                  </motion.button>
                 )}
 
                 {config.metrics?.cpu !== false && (
