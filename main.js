@@ -89,18 +89,69 @@ const zabbixService = createZabbixService({
 
 const MAX_ICON_CACHE = 60;
 
+function normalizeAppBundlePath(filePath) {
+  if (!filePath) return '';
+  let p = String(filePath).trim();
+  const idx = p.indexOf('.app/');
+  if (idx !== -1) p = p.slice(0, idx + 4);
+  if (p.toLowerCase().includes('finder.app')) {
+    return '/System/Library/CoreServices/Finder.app';
+  }
+  return p;
+}
+
+function extractIcnsViaSips(appBundlePath) {
+  return new Promise((resolve) => {
+    try {
+      const infoPlist = path.join(appBundlePath, 'Contents', 'Info.plist');
+      if (!fs.existsSync(infoPlist)) return resolve('');
+      execFile('/usr/bin/defaults', ['read', infoPlist, 'CFBundleIconFile'], { timeout: 1500 }, (err, stdout) => {
+        if (err || !stdout) return resolve('');
+        let iconName = stdout.trim();
+        if (!iconName) return resolve('');
+        if (!iconName.endsWith('.icns')) iconName += '.icns';
+        const icnsPath = path.join(appBundlePath, 'Contents', 'Resources', iconName);
+        if (!fs.existsSync(icnsPath)) return resolve('');
+        const os = require('node:os');
+        const tmpPng = path.join(os.tmpdir(), `nova-icon-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.png`);
+        execFile('/usr/bin/sips', ['-s', 'format', 'png', '-z', '128', '128', icnsPath, '--out', tmpPng], { timeout: 2500 }, (sErr) => {
+          try {
+            if (!sErr && fs.existsSync(tmpPng)) {
+              const b64 = fs.readFileSync(tmpPng).toString('base64');
+              fs.unlinkSync(tmpPng);
+              return resolve(`data:image/png;base64,${b64}`);
+            }
+          } catch {}
+          try { if (fs.existsSync(tmpPng)) fs.unlinkSync(tmpPng); } catch {}
+          resolve('');
+        });
+      });
+    } catch {
+      resolve('');
+    }
+  });
+}
+
 async function getCachedFileIcon(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return '';
-  if (iconCache.has(filePath)) return iconCache.get(filePath);
+  const normalized = normalizeAppBundlePath(filePath);
+  if (!normalized || !fs.existsSync(normalized)) return '';
+  if (iconCache.has(normalized)) return iconCache.get(normalized);
   const setBounded = (val) => {
     if (iconCache.size >= MAX_ICON_CACHE) {
       const oldest = iconCache.keys().next().value;
       if (oldest !== undefined) iconCache.delete(oldest);
     }
-    iconCache.set(filePath, val);
+    iconCache.set(normalized, val);
   };
   try {
-    const img = await app.getFileIcon(filePath, { size: 'normal' });
+    if (normalized.endsWith('.app')) {
+      const sipsUrl = await extractIcnsViaSips(normalized);
+      if (sipsUrl) {
+        setBounded(sipsUrl);
+        return sipsUrl;
+      }
+    }
+    const img = await app.getFileIcon(normalized, { size: 'normal' });
     const dataUrl = img && !img.isEmpty() ? img.toDataURL() : '';
     setBounded(dataUrl);
     return dataUrl;

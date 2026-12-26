@@ -380,12 +380,15 @@ export default function FloatingBarTab({ config, onUpdate }) {
 
         {remoteStatus?.running && (
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/5">
-            <div className="bg-white/5 border border-white/10 rounded-2xl p-3">
-              <div className="text-[10px] font-black uppercase text-white/45 tracking-widest mb-1">
-                URL en tu red local
+            <div className="bg-white/5 border border-white/10 rounded-2xl p-3 space-y-1">
+              <div className="text-[10px] font-black uppercase text-white/45 tracking-widest">
+                URL fija (.local recomendada para Agregar a Inicio)
               </div>
-              <div className="font-mono text-xs font-bold text-cyan-300 select-all">
-                {remoteStatus.url}
+              <div className="font-mono text-xs font-bold text-emerald-300 select-all">
+                {remoteStatus.mdnsUrl || remoteStatus.url}
+              </div>
+              <div className="font-mono text-[10px] text-cyan-300/75 select-all">
+                IP: {remoteStatus.url}
               </div>
             </div>
             <div className="bg-white/5 border border-white/10 rounded-2xl p-3 flex items-center justify-between">
