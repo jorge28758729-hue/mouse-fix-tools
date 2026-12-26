@@ -2379,12 +2379,75 @@ function resetCountdownTimer() {
   return countdownState;
 }
 
+function readTendederoItems() {
+  const os = require('node:os');
+  const baseDir = path.join(os.homedir(), 'Library', 'Application Support', 'Tendedero');
+  const indexPath = path.join(baseDir, 'index.json');
+  try {
+    if (fs.existsSync(indexPath)) {
+      const raw = fs.readFileSync(indexPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  try {
+    const ssDir = path.join(baseDir, 'Screenshots');
+    if (fs.existsSync(ssDir)) {
+      const files = fs.readdirSync(ssDir)
+        .filter((f) => /\.(png|jpe?g)$/i.test(f))
+        .map((f) => {
+          const full = path.join(ssDir, f);
+          const st = fs.statSync(full);
+          return {
+            id: f,
+            type: 'image',
+            filePath: full,
+            fileName: f,
+            modifiedAt: st.mtimeMs,
+          };
+        })
+        .sort((a, b) => b.modifiedAt - a.modifiedAt)
+        .slice(0, 16);
+      return files;
+    }
+  } catch {}
+  return [];
+}
+
+function serveTendederoImage(filePath, res) {
+  const os = require('node:os');
+  const allowedDir = path.resolve(os.homedir(), 'Library', 'Application Support', 'Tendedero', 'Screenshots');
+  const desktopDir = path.resolve(os.homedir(), 'Desktop');
+  const resolved = path.resolve(String(filePath || ''));
+  const inAllowed =
+    resolved.startsWith(allowedDir + path.sep) ||
+    resolved.startsWith(desktopDir + path.sep);
+  if (!inAllowed || !/\.(png|jpe?g)$/i.test(resolved) || !fs.existsSync(resolved)) {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'Imagen no encontrada' }));
+    return;
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': ext === '.png' ? 'image/png' : 'image/jpeg',
+    'Cache-Control': 'no-store',
+  });
+  fs.createReadStream(resolved).pipe(res);
+}
+
 function getRemoteDeckState() {
   const cfg = loadConfig();
-  const favs = (cfg.floatingBar?.favorites || []).map((f) => ({
-    name: f.name,
-    path: f.path,
-  }));
+  const seen = new Set();
+  const dockApps = [];
+  const pushApp = (item) => {
+    const name = String(item?.name || '').trim();
+    if (!name || seen.has(name.toLowerCase())) return;
+    seen.add(name.toLowerCase());
+    dockApps.push({ name, path: item?.path || '' });
+  };
+  (cfg.floatingBar?.favorites || []).forEach(pushApp);
+  (openWindowsCache || []).forEach((w) => pushApp({ name: w.name || w.title, path: w.path || '' }));
+
   return {
     now: Date.now(),
     metrics: latestMetrics || {},
@@ -2392,7 +2455,8 @@ function getRemoteDeckState() {
     weather: weatherService.getState ? weatherService.getState() : null,
     reminders: cfg.reminders || [],
     countdown: getCountdownSnapshot(),
-    dockApps: favs,
+    dockApps: dockApps.slice(0, 16),
+    tendedero: readTendederoItems(),
     zabbix: zabbixService.getState(),
     virtualDisplay: virtualDisplay.getState(),
   };
@@ -2428,13 +2492,20 @@ async function handleRemoteAction(action, payload = {}) {
     case 'zabbix-refresh':
       await zabbixService.refresh();
       return { ok: true, zabbix: zabbixService.getState() };
+    case 'virtual-screen-start':
+      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps, mirrorMain: payload?.mirrorMain });
     case 'virtual-screen-toggle':
       if (virtualDisplay.getState().active) {
         return virtualDisplay.stop();
       }
-      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps });
-    case 'virtual-screen-start':
-      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps });
+      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps, mirrorMain: payload?.mirrorMain });
+    case 'tendedero-copy':
+      if (payload?.text) {
+        const { clipboard } = require('electron');
+        clipboard.writeText(String(payload.text));
+        return { ok: true, message: 'Texto copiado al portapapeles del Mac' };
+      }
+      return { ok: false, error: 'Sin texto para copiar' };
     case 'virtual-screen-stop':
       return virtualDisplay.stop();
     default:
@@ -2453,6 +2524,7 @@ function ensureRemoteServer() {
       onAction: handleRemoteAction,
       onScreenStream: (req, res) => virtualDisplay.handleStreamRequest(req, res),
       onScreenInput: (payload) => virtualDisplay.sendInput(payload),
+      onTendederoImage: (filePath, res) => serveTendederoImage(filePath, res),
     });
   }
   return remoteServer;
@@ -2670,12 +2742,75 @@ function resetCountdownTimer() {
   return countdownState;
 }
 
+function readTendederoItems() {
+  const os = require('node:os');
+  const baseDir = path.join(os.homedir(), 'Library', 'Application Support', 'Tendedero');
+  const indexPath = path.join(baseDir, 'index.json');
+  try {
+    if (fs.existsSync(indexPath)) {
+      const raw = fs.readFileSync(indexPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  try {
+    const ssDir = path.join(baseDir, 'Screenshots');
+    if (fs.existsSync(ssDir)) {
+      const files = fs.readdirSync(ssDir)
+        .filter((f) => /\.(png|jpe?g)$/i.test(f))
+        .map((f) => {
+          const full = path.join(ssDir, f);
+          const st = fs.statSync(full);
+          return {
+            id: f,
+            type: 'image',
+            filePath: full,
+            fileName: f,
+            modifiedAt: st.mtimeMs,
+          };
+        })
+        .sort((a, b) => b.modifiedAt - a.modifiedAt)
+        .slice(0, 16);
+      return files;
+    }
+  } catch {}
+  return [];
+}
+
+function serveTendederoImage(filePath, res) {
+  const os = require('node:os');
+  const allowedDir = path.resolve(os.homedir(), 'Library', 'Application Support', 'Tendedero', 'Screenshots');
+  const desktopDir = path.resolve(os.homedir(), 'Desktop');
+  const resolved = path.resolve(String(filePath || ''));
+  const inAllowed =
+    resolved.startsWith(allowedDir + path.sep) ||
+    resolved.startsWith(desktopDir + path.sep);
+  if (!inAllowed || !/\.(png|jpe?g)$/i.test(resolved) || !fs.existsSync(resolved)) {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'Imagen no encontrada' }));
+    return;
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': ext === '.png' ? 'image/png' : 'image/jpeg',
+    'Cache-Control': 'no-store',
+  });
+  fs.createReadStream(resolved).pipe(res);
+}
+
 function getRemoteDeckState() {
   const cfg = loadConfig();
-  const favs = (cfg.floatingBar?.favorites || []).map((f) => ({
-    name: f.name,
-    path: f.path,
-  }));
+  const seen = new Set();
+  const dockApps = [];
+  const pushApp = (item) => {
+    const name = String(item?.name || '').trim();
+    if (!name || seen.has(name.toLowerCase())) return;
+    seen.add(name.toLowerCase());
+    dockApps.push({ name, path: item?.path || '' });
+  };
+  (cfg.floatingBar?.favorites || []).forEach(pushApp);
+  (openWindowsCache || []).forEach((w) => pushApp({ name: w.name || w.title, path: w.path || '' }));
+
   return {
     now: Date.now(),
     metrics: latestMetrics || {},
@@ -2683,7 +2818,8 @@ function getRemoteDeckState() {
     weather: weatherService.getState ? weatherService.getState() : null,
     reminders: cfg.reminders || [],
     countdown: getCountdownSnapshot(),
-    dockApps: favs,
+    dockApps: dockApps.slice(0, 16),
+    tendedero: readTendederoItems(),
     zabbix: zabbixService.getState(),
     virtualDisplay: virtualDisplay.getState(),
   };
@@ -2719,13 +2855,20 @@ async function handleRemoteAction(action, payload = {}) {
     case 'zabbix-refresh':
       await zabbixService.refresh();
       return { ok: true, zabbix: zabbixService.getState() };
+    case 'virtual-screen-start':
+      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps, mirrorMain: payload?.mirrorMain });
     case 'virtual-screen-toggle':
       if (virtualDisplay.getState().active) {
         return virtualDisplay.stop();
       }
-      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps });
-    case 'virtual-screen-start':
-      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps });
+      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps, mirrorMain: payload?.mirrorMain });
+    case 'tendedero-copy':
+      if (payload?.text) {
+        const { clipboard } = require('electron');
+        clipboard.writeText(String(payload.text));
+        return { ok: true, message: 'Texto copiado al portapapeles del Mac' };
+      }
+      return { ok: false, error: 'Sin texto para copiar' };
     case 'virtual-screen-stop':
       return virtualDisplay.stop();
     default:
@@ -2744,6 +2887,7 @@ function ensureRemoteServer() {
       onAction: handleRemoteAction,
       onScreenStream: (req, res) => virtualDisplay.handleStreamRequest(req, res),
       onScreenInput: (payload) => virtualDisplay.sendInput(payload),
+      onTendederoImage: (filePath, res) => serveTendederoImage(filePath, res),
     });
   }
   return remoteServer;

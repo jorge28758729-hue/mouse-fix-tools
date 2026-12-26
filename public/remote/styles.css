@@ -8,7 +8,7 @@ html, body {
   padding: 0;
   min-height: 100%;
   background-color: #060911;
-  background-image: -webkit-linear-gradient(top, #0b1120 0%, #060911 55%, #05070d 100%);
+  background-image: -webkit-linear-gradient(top, #0b1222 0%, #060911 60%, #04060c 100%);
   color: #f8fafc;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-size: 14px;
@@ -19,30 +19,38 @@ html, body {
   display: none !important;
 }
 
-.app-shell {
+.mt-8 {
+  margin-top: 8px;
+}
+
+.view {
   max-width: 560px;
   margin: 0 auto;
-  padding: 12px 12px 24px 12px;
+  padding: 10px 10px 24px 10px;
 }
 
 /* ---- Login View ---- */
-.login-card {
-  margin: 36px auto 0 auto;
-  max-width: 340px;
-  background: #0d1322;
-  border: 1px solid #1e293b;
-  -webkit-border-radius: 20px;
-  border-radius: 20px;
-  padding: 24px 20px;
-  text-align: center;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+.login-wrap {
+  padding-top: 24px;
 }
 
-.brand-pill {
+.login-card {
+  margin: 0 auto;
+  max-width: 340px;
+  background: #0d1424;
+  border: 1px solid #1e293b;
+  -webkit-border-radius: 22px;
+  border-radius: 22px;
+  padding: 24px 18px;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.brand-badge {
   display: inline-block;
   padding: 4px 12px;
   background: rgba(34, 211, 238, 0.14);
-  border: 1px solid rgba(34, 211, 238, 0.35);
+  border: 1px solid rgba(34, 211, 238, 0.4);
   color: #67e8f9;
   font-size: 10px;
   font-weight: bold;
@@ -55,32 +63,51 @@ html, body {
 
 .login-title {
   margin: 0 0 4px 0;
-  font-size: 20px;
+  font-size: 21px;
   font-weight: bold;
   color: #ffffff;
 }
 
-.login-sub {
-  margin: 0 0 18px 0;
+.login-subtitle {
+  margin: 0 0 16px 0;
   font-size: 12px;
   color: #94a3b8;
 }
 
 .pin-dots {
-  background: #070b14;
-  border: 1px solid #1e293b;
-  -webkit-border-radius: 12px;
-  border-radius: 12px;
+  background: #060a13;
+  border: 1px solid #26334d;
+  -webkit-border-radius: 14px;
+  border-radius: 14px;
   padding: 12px 10px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   font-family: monospace;
-  font-size: 22px;
+  font-size: 24px;
+  font-weight: bold;
   letter-spacing: 10px;
   color: #34d399;
-  min-height: 50px;
+  min-height: 54px;
+  line-height: 28px;
 }
 
-.error-msg {
+.pin-dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin: 0 6px;
+  -webkit-border-radius: 50%;
+  border-radius: 50%;
+  background: #1e293b;
+  border: 1px solid #334155;
+  vertical-align: middle;
+}
+
+.pin-dot.filled {
+  background: #34d399;
+  border-color: #6ee7b7;
+}
+
+.login-error {
   min-height: 18px;
   margin-bottom: 10px;
   font-size: 12px;
@@ -92,36 +119,33 @@ html, body {
   text-align: center;
 }
 
-.keypad-row {
-  margin-bottom: 8px;
-}
-
 .key-btn {
   display: inline-block;
   width: 30%;
-  margin: 0 1.2%;
+  margin: 0 1.2% 8px 1.2%;
   padding: 14px 0;
-  background: #131c31;
-  border: 1px solid #26334d;
+  background: #141e35;
+  border: 1px solid #263554;
   -webkit-border-radius: 12px;
   border-radius: 12px;
   color: #f8fafc;
   font-size: 18px;
   font-weight: bold;
   cursor: pointer;
+  vertical-align: top;
 }
 
 .key-btn:active {
   background: #1e293b;
 }
 
-.key-btn-muted {
+.key-fn {
   background: #0f172a;
   color: #94a3b8;
-  font-size: 14px;
+  font-size: 15px;
 }
 
-.key-btn-primary {
+.key-enter {
   background: #10b981;
   border-color: #34d399;
   color: #052e16;
@@ -130,11 +154,11 @@ html, body {
 
 /* ---- Top Bar ---- */
 .topbar {
-  background: #0d1322;
+  background: #0d1424;
   border: 1px solid #1e293b;
   -webkit-border-radius: 16px;
   border-radius: 16px;
-  padding: 10px 12px;
+  padding: 9px 12px;
   margin-bottom: 10px;
   overflow: hidden;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
@@ -205,7 +229,7 @@ html, body {
 
 /* ---- Tabs ---- */
 .tabs-bar {
-  background: #0b101d;
+  background: #0b111e;
   border: 1px solid #1e293b;
   -webkit-border-radius: 14px;
   border-radius: 14px;
@@ -230,33 +254,34 @@ html, body {
 }
 
 .tab-btn.active {
-  background: #18233a;
+  background: #1a2640;
   color: #ffffff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
 .tab-btn.tab-alert {
   color: #fda4af;
 }
 
-/* ---- Cards ---- */
+/* ---- Cards & Grid ---- */
+.deck-content {
+  clear: both;
+}
+
 .card {
-  background: #0d1322;
+  background: #0d1424;
   border: 1px solid #1e293b;
   -webkit-border-radius: 16px;
   border-radius: 16px;
   padding: 13px;
   margin-bottom: 10px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
 }
 
 .card-alert {
   background: rgba(136, 19, 55, 0.35);
   border-color: #f43f5e;
-}
-
-.card-ok {
-  border-color: rgba(52, 211, 153, 0.35);
 }
 
 .section-title {
@@ -268,48 +293,68 @@ html, body {
   margin-bottom: 10px;
 }
 
-/* ---- Dashboard Grid (2x2) ---- */
-.grid-2 {
+.grid-row {
   overflow: hidden;
   margin: 0 -4px;
 }
 
-.col-half {
+.grid-col-2 {
   float: left;
   width: 50%;
   padding: 0 4px;
+}
+
+.metric-card {
+  padding: 11px 12px;
   margin-bottom: 8px;
 }
 
-.stat-card {
-  background: #090e1a;
-  border: 1px solid #1e293b;
-  -webkit-border-radius: 14px;
-  border-radius: 14px;
-  padding: 11px 12px;
-}
-
-.stat-label {
+.metric-label {
   font-size: 10px;
   font-weight: bold;
   text-transform: uppercase;
   letter-spacing: 0.8px;
   color: #64748b;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
-.stat-val {
+.metric-value {
   font-family: monospace;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: bold;
-  color: #f8fafc;
 }
 
-.stat-sub {
+.metric-sub {
   font-size: 11px;
   color: #94a3b8;
   margin-top: 2px;
 }
+
+.metric-net {
+  font-family: monospace;
+  font-size: 12.5px;
+  font-weight: bold;
+  margin-top: 2px;
+}
+
+.progress-track {
+  height: 6px;
+  width: 100%;
+  background: #172033;
+  -webkit-border-radius: 999px;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.progress-fill {
+  height: 100%;
+  -webkit-border-radius: 999px;
+  border-radius: 999px;
+}
+
+.bg-cyan { background: #22d3ee; }
+.bg-violet { background: #a78bfa; }
 
 .text-cyan { color: #22d3ee; }
 .text-emerald { color: #34d399; }
@@ -317,9 +362,10 @@ html, body {
 .text-amber { color: #fbbf24; }
 .text-rose { color: #fb7185; }
 
-/* ---- Hero Weather / Clock ---- */
-.hero-row {
-  overflow: hidden;
+/* ---- Hero Clock + Weather ---- */
+.hero-card {
+  padding: 14px;
+  background-image: -webkit-linear-gradient(left, #0d1629 0%, #101d36 100%);
 }
 
 .hero-left {
@@ -333,7 +379,7 @@ html, body {
 
 .hero-time {
   font-family: monospace;
-  font-size: 28px;
+  font-size: 26px;
   font-weight: bold;
   color: #ffffff;
   line-height: 1.1;
@@ -342,46 +388,88 @@ html, body {
 .hero-date {
   font-size: 11px;
   color: #94a3b8;
-  margin-top: 2px;
+  margin-top: 3px;
 }
 
-.hero-temp {
-  font-size: 22px;
+.weather-main {
+  font-size: 21px;
   font-weight: bold;
   color: #38bdf8;
 }
 
-.hero-weather-desc {
-  font-size: 11px;
-  color: #cbd5e1;
+.weather-emoji {
+  margin-right: 4px;
 }
 
-/* ---- Deck Buttons ---- */
-.deck-grid {
+.weather-label {
+  font-size: 11px;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+
+/* ---- Summary Cards ---- */
+.summary-card {
+  padding: 11px 12px;
+  margin-bottom: 10px;
+}
+
+.summary-header {
+  overflow: hidden;
+  margin-bottom: 4px;
+}
+
+.summary-title {
+  float: left;
+  font-size: 10px;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #94a3b8;
+}
+
+.status-dot {
+  float: right;
+  width: 8px;
+  height: 8px;
+  -webkit-border-radius: 50%;
+  border-radius: 50%;
+  margin-top: 2px;
+}
+
+.dot-ok { background: #34d399; }
+.dot-alert { background: #f43f5e; }
+.dot-muted { background: #475569; }
+
+.summary-main {
+  font-size: 13.5px;
+  font-weight: bold;
+  color: #f8fafc;
+}
+
+.summary-sub {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+/* ---- Buttons & Grids ---- */
+.btn-grid-3 {
   overflow: hidden;
   margin: 0 -4px;
 }
 
-.deck-cell {
+.btn-grid-3 .deck-btn {
   float: left;
-  width: 33.33%;
-  padding: 0 4px;
-  margin-bottom: 8px;
-}
-
-.deck-cell-half {
-  float: left;
-  width: 50%;
-  padding: 0 4px;
-  margin-bottom: 8px;
+  width: 31.33%;
+  margin: 0 1%;
 }
 
 .deck-btn {
   display: block;
   width: 100%;
-  padding: 13px 8px;
-  background: #131c31;
-  border: 1px solid #26334d;
+  padding: 12px 6px;
+  background: #141e35;
+  border: 1px solid #263554;
   -webkit-border-radius: 12px;
   border-radius: 12px;
   color: #f8fafc;
@@ -395,8 +483,14 @@ html, body {
   background: #1e293b;
 }
 
+.deck-btn-accent {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #bae6fd;
+}
+
 .deck-btn-cyan {
-  background: rgba(34, 211, 238, 0.14);
+  background: rgba(34, 211, 238, 0.15);
   border-color: rgba(34, 211, 238, 0.45);
   color: #a5f3fc;
 }
@@ -408,7 +502,7 @@ html, body {
 }
 
 .deck-btn-amber {
-  background: rgba(245, 158, 11, 0.15);
+  background: rgba(245, 158, 11, 0.16);
   border-color: rgba(251, 191, 36, 0.45);
   color: #fde68a;
 }
@@ -423,7 +517,110 @@ html, body {
   margin-top: 8px;
 }
 
-/* ---- Inputs & Lists ---- */
+/* ---- Dock / Barra de Tareas ---- */
+.dock-grid {
+  overflow: hidden;
+  margin: 0 -3px;
+}
+
+.dock-btn {
+  float: left;
+  width: 48%;
+  margin: 0 1% 6px 1%;
+  padding: 10px 8px;
+  background: #111a2e;
+  border: 1px solid #243352;
+  -webkit-border-radius: 11px;
+  border-radius: 11px;
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: bold;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.dock-btn:active {
+  background: #1e293b;
+}
+
+.dock-badge {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  line-height: 20px;
+  text-align: center;
+  margin-right: 6px;
+  background: rgba(34, 211, 238, 0.18);
+  color: #67e8f9;
+  font-size: 10px;
+  font-weight: bold;
+  -webkit-border-radius: 6px;
+  border-radius: 6px;
+}
+
+/* ---- Tendedero ---- */
+.tendedero-grid {
+  overflow: hidden;
+}
+
+.tend-card {
+  background: #080d18;
+  border: 1px solid #1e293b;
+  -webkit-border-radius: 12px;
+  border-radius: 12px;
+  padding: 8px 10px;
+  margin-bottom: 7px;
+  overflow: hidden;
+}
+
+.tend-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  font-size: 9px;
+  font-weight: bold;
+  text-transform: uppercase;
+  -webkit-border-radius: 5px;
+  border-radius: 5px;
+  margin-bottom: 4px;
+}
+
+.tend-badge-txt {
+  background: rgba(34, 211, 238, 0.18);
+  color: #67e8f9;
+}
+
+.tend-badge-img {
+  background: rgba(167, 139, 250, 0.2);
+  color: #ddd6fe;
+}
+
+.tend-text {
+  font-family: monospace;
+  font-size: 11.5px;
+  color: #e2e8f0;
+  word-break: break-word;
+}
+
+.tend-img {
+  display: block;
+  width: 100%;
+  max-height: 140px;
+  object-fit: contain;
+  background: #000000;
+  -webkit-border-radius: 8px;
+  border-radius: 8px;
+  margin-top: 4px;
+}
+
+/* ---- Inputs, Monitors, Countdown, Reminders ---- */
+.inline-form {
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
 .text-input {
   width: 100%;
   padding: 9px 10px;
@@ -433,6 +630,18 @@ html, body {
   border-radius: 10px;
   color: #ffffff;
   font-size: 12.5px;
+  margin-bottom: 6px;
+}
+
+.input-time {
+  width: 34%;
+  float: left;
+  margin-right: 2%;
+}
+
+.input-text {
+  width: 64%;
+  float: left;
 }
 
 .monitor-list {
@@ -470,20 +679,19 @@ html, body {
 .empty-state {
   font-size: 12px;
   color: #64748b;
-  padding: 8px 0;
+  padding: 6px 0;
 }
 
-/* ---- Countdown & Reminders ---- */
 .countdown-display {
   font-family: monospace;
-  font-size: 32px;
+  font-size: 34px;
   font-weight: bold;
   text-align: center;
   color: #22d3ee;
-  padding: 10px 0;
+  padding: 8px 0 12px 0;
 }
 
-.reminder-row {
+.reminder-item {
   background: #090e1a;
   border: 1px solid #1e293b;
   -webkit-border-radius: 10px;
@@ -493,12 +701,7 @@ html, body {
   overflow: hidden;
 }
 
-.reminder-done {
-  opacity: 0.5;
-  text-decoration: line-through;
-}
-
-/* ---- Virtual Screen Inline & Fullscreen ---- */
+/* ---- Virtual Screen Inline & True Fullscreen ---- */
 .screen-desc {
   margin: 0 0 10px 0;
   font-size: 12px;
@@ -540,6 +743,8 @@ html, body {
   left: 0;
   right: 0;
   bottom: 0;
+  width: 100%;
+  height: 100%;
   background: #000000;
   z-index: 200;
 }
@@ -549,11 +754,18 @@ html, body {
 }
 
 .screen-toolbar {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  left: 10px;
   height: 40px;
-  background: #0f172a;
-  border-bottom: 1px solid #1e293b;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid #334155;
+  -webkit-border-radius: 12px;
+  border-radius: 12px;
   padding: 6px 10px;
   overflow: hidden;
+  z-index: 220;
 }
 
 .screen-toolbar-title {
@@ -561,7 +773,7 @@ html, body {
   font-size: 12px;
   font-weight: bold;
   color: #22d3ee;
-  line-height: 28px;
+  line-height: 26px;
 }
 
 .screen-toolbar-actions {
@@ -586,20 +798,21 @@ html, body {
   border-color: #f43f5e;
 }
 
-.screen-stage {
-  position: absolute;
-  top: 40px;
+.screen-stage-full {
+  position: fixed;
+  top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  text-align: center;
   background: #000000;
+  text-align: center;
+  z-index: 205;
 }
 
-.screen-img {
-  max-width: 100%;
-  max-height: 100%;
-  vertical-align: middle;
+.screen-img-full {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 /* ---- Toast ---- */

@@ -168,7 +168,9 @@ test('auth, session cookie, state, action, logout, and regeneratePin', async (t)
     body: JSON.stringify({ pin }),
   });
   assert.equal(goodAuth.status, 200);
-  assert.deepEqual(await goodAuth.json(), { ok: true });
+  const authBody = await goodAuth.json();
+  assert.equal(authBody.ok, true);
+  assert.ok(typeof authBody.token === 'string' && authBody.token.length > 0);
 
   const rawSetCookie = goodAuth.headers.get('set-cookie');
   assert.match(rawSetCookie, /nova_session=[a-f0-9]+/);

@@ -148,6 +148,21 @@
             </div>
           </div>
         </div>
+        <!-- Barra de Tareas en Inicio -->
+        <div class="card">
+          <div class="section-title">Barra de Tareas</div>
+          <div id="inicio-dock-list" class="dock-grid">
+            <div class="empty-state">Cargando aplicaciones...</div>
+          </div>
+        </div>
+
+        <!-- Tendedero (Capturas de Texto e Imagen) -->
+        <div class="card">
+          <div class="section-title">Tendedero (Capturas)</div>
+          <div id="tendedero-list" class="tendedero-grid">
+            <div class="empty-state">Sin capturas recientes</div>
+          </div>
+        </div>
       </div>
 
       <!-- TAB 2: CONTROLES -->
@@ -234,15 +249,19 @@
 
         <div class="card">
           <div class="section-title">Pantalla Extendida</div>
-          <p class="screen-desc">Extiende tu escritorio macOS a este dispositivo con control t&aacute;ctil (MJPEG compatible con Android 4.4.4).</p>
+          <p class="screen-desc">Extiende tu escritorio macOS o espeja la pantalla principal con control t&aacute;ctil.</p>
           <div class="screen-controls">
+            <select id="screen-mode" class="text-input screen-select">
+              <option value="extend" selected>Escritorio Extendido (Monitor Virtual)</option>
+              <option value="mirror">Espejar Pantalla Principal</option>
+            </select>
             <select id="screen-resolution" class="text-input screen-select">
               <option value="960x540">960 &times; 540 (R&aacute;pido)</option>
               <option value="1024x600" selected>1024 &times; 600 (Balanceado)</option>
               <option value="1280x720">1280 &times; 720 (HD)</option>
             </select>
-            <button type="button" id="btn-virtual-screen" class="deck-btn deck-btn-cyan full-btn">Activar Escritorio Extendido</button>
-            <button type="button" id="btn-open-screen-view" class="deck-btn deck-btn-emerald full-btn hidden">Abrir Vista Pantalla Completa</button>
+            <button type="button" id="btn-virtual-screen" class="deck-btn deck-btn-cyan full-btn">Activar Pantalla</button>
+            <button type="button" id="btn-open-screen-view" class="deck-btn deck-btn-emerald full-btn hidden">Abrir Pantalla Completa</button>
           </div>
           <div id="virtual-screen-status" class="screen-status"></div>
           <div id="screen-preview-box" class="screen-preview-box hidden">
@@ -253,15 +272,15 @@
     </div>
 
     <div id="screen-overlay" class="screen-overlay hidden">
-      <div class="screen-toolbar">
-        <span class="screen-toolbar-title">Escritorio Extendido</span>
+      <div id="screen-toolbar" class="screen-toolbar hidden">
+        <span class="screen-toolbar-title">Escritorio</span>
         <div class="screen-toolbar-actions">
           <button type="button" id="btn-screen-rclick" class="mini-btn">Clic Der.</button>
           <button type="button" id="btn-screen-close" class="mini-btn mini-btn-rose">Cerrar</button>
         </div>
       </div>
-      <div class="screen-stage">
-        <img id="screen-stream" class="screen-img" alt="Escritorio Extendido">
+      <div id="screen-stage" class="screen-stage-full">
+        <img id="screen-stream" class="screen-img-full" alt="Escritorio Extendido">
       </div>
     </div>
 

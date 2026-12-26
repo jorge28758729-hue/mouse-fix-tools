@@ -2522,7 +2522,32 @@ final class TendederoManager {
         knownIds = nextIds
         hasCompletedInitialScan = true
         items = found
+        writeWebIndex(found)
         onChange?(items, hasNew)
+    }
+
+    private func writeWebIndex(_ list: [TendederoItem]) {
+        let baseDir = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Tendedero")
+        try? FileManager.default.createDirectory(atPath: baseDir, withIntermediateDirectories: true)
+        let indexPath = (baseDir as NSString).appendingPathComponent("index.json")
+        let payload: [[String: Any]] = list.prefix(24).map { item in
+            var dict: [String: Any] = [
+                "id": item.id,
+                "type": item.text != nil ? "text" : "image",
+                "modifiedAt": Int64(item.modifiedAt.timeIntervalSince1970 * 1000)
+            ]
+            if let t = item.text {
+                dict["text"] = String(t.prefix(600))
+            }
+            if let u = item.url {
+                dict["filePath"] = u.path
+                dict["fileName"] = u.lastPathComponent
+            }
+            return dict
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: payload) {
+            try? data.write(to: URL(fileURLWithPath: indexPath), options: .atomic)
+        }
     }
 
     func copyToClipboard(_ item: TendederoItem) {

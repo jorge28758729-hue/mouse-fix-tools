@@ -10,6 +10,12 @@
   var wakeLockObj = null;
   var toastTimer = null;
   var currentState = null;
+  var authToken = '';
+  try {
+    authToken = window.localStorage ? (window.localStorage.getItem('nova_token') || '') : '';
+  } catch (e) {
+    authToken = '';
+  }
 
   var loginView = document.getElementById('login-view');
   var deckView = document.getElementById('deck-view');
@@ -73,8 +79,15 @@
   }
 
   function xhrJson(method, url, body, callback) {
+    var finalUrl = url;
+    if (method === 'GET') {
+      finalUrl += (url.indexOf('?') === -1 ? '?' : '&') + '_t=' + (new Date().getTime());
+    }
     var xhr = new XMLHttpRequest();
-    xhr.open(method, url, true);
+    xhr.open(method, finalUrl, true);
+    if (authToken) {
+      xhr.setRequestHeader('X-Nova-Token', authToken);
+    }
     if (body !== null && body !== undefined) {
       xhr.setRequestHeader('Content-Type', 'application/json');
     }
@@ -113,15 +126,14 @@
 
   /* ---- Login & Auth ---- */
   function renderPinDots() {
-    var dots = pinDotsEl.getElementsByTagName('span');
+    var out = '';
+    var total = Math.max(4, pinValue.length);
     var i;
-    for (i = 0; i < dots.length; i++) {
-      if (i < pinValue.length) {
-        addClass(dots[i], 'filled');
-      } else {
-        removeClass(dots[i], 'filled');
-      }
+    for (i = 0; i < total; i++) {
+      if (i > 0) out += ' ';
+      out += (i < pinValue.length) ? '*' : '&middot;';
     }
+    pinDotsEl.innerHTML = out;
   }
 
   function showLoginView(errMsg) {
@@ -148,6 +160,12 @@
     loginErrorEl.innerHTML = 'Verificando...';
     xhrJson('POST', '/api/auth', { pin: pinValue }, function (status, data) {
       if (status >= 200 && status < 300 && data && data.ok !== false) {
+        if (data.token) {
+          authToken = data.token;
+          try {
+            if (window.localStorage) window.localStorage.setItem('nova_token', authToken);
+          } catch (e) {}
+        }
         pinValue = '';
         renderPinDots();
         showDeckView();
@@ -369,18 +387,51 @@
 
   /* ---- Virtual Screen (Fase 3) ---- */
   var screenOverlay = document.getElementById('screen-overlay');
+  var screenToolbar = document.getElementById('screen-toolbar');
   var screenImg = document.getElementById('screen-stream');
   var previewBox = document.getElementById('screen-preview-box');
   var previewImg = document.getElementById('screen-preview-img');
   var rightClickMode = false;
   var streamActiveUrl = '';
+  var toolbarHideTimer = null;
+
+  function buildStreamUrl(tag) {
+    var u = '/api/screen/stream?' + tag + '=' + (new Date().getTime());
+    if (authToken) u += '&token=' + encodeURIComponent(authToken);
+    return u;
+  }
+
+  function showToolbarBriefly() {
+    if (!screenToolbar) return;
+    removeClass(screenToolbar, 'hidden');
+    if (toolbarHideTimer) clearTimeout(toolbarHideTimer);
+    toolbarHideTimer = setTimeout(function () {
+      addClass(screenToolbar, 'hidden');
+    }, 3200);
+  }
 
   function openScreenOverlay() {
-    screenImg.src = '/api/screen/stream?t=' + (new Date().getTime());
+    screenImg.src = buildStreamUrl('t');
     screenOverlay.className = 'screen-overlay';
+    if (screenToolbar) addClass(screenToolbar, 'hidden');
+    try {
+      if (screenOverlay.requestFullscreen) {
+        screenOverlay.requestFullscreen();
+      } else if (screenOverlay.webkitRequestFullscreen) {
+        screenOverlay.webkitRequestFullscreen();
+      }
+    } catch (e) {}
   }
 
   function closeScreenOverlay() {
+    if (toolbarHideTimer) clearTimeout(toolbarHideTimer);
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen();
+      } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+      }
+    } catch (e) {}
     screenOverlay.className = 'screen-overlay hidden';
     screenImg.src = '';
   }
@@ -397,15 +448,18 @@
 
     var xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/screen/input', true);
+    if (authToken) xhr.setRequestHeader('X-Nova-Token', authToken);
     xhr.setRequestHeader('Content-Type', 'application/json');
     xhr.send(JSON.stringify({ type: type, x: nx, y: ny }));
   }
 
   document.getElementById('btn-virtual-screen').addEventListener('click', function () {
     var resSel = document.getElementById('screen-resolution');
+    var modeSel = document.getElementById('screen-mode');
     var resolution = resSel ? resSel.value : '1024x600';
-    sendAction('virtual-screen-toggle', { resolution: resolution }, function () {
-      pollState();
+    var mirrorMain = modeSel ? (modeSel.value === 'mirror') : false;
+    sendAction('virtual-screen-toggle', { resolution: resolution, mirrorMain: mirrorMain }, function () {
+      fetchState();
     });
   });
 
@@ -413,16 +467,20 @@
     openScreenOverlay();
   });
 
-  document.getElementById('btn-screen-close').addEventListener('click', function () {
+  document.getElementById('btn-screen-close').addEventListener('click', function (e) {
+    if (e && e.stopPropagation) e.stopPropagation();
     closeScreenOverlay();
   });
 
-  document.getElementById('btn-screen-rclick').addEventListener('click', function () {
+  document.getElementById('btn-screen-rclick').addEventListener('click', function (e) {
+    if (e && e.stopPropagation) e.stopPropagation();
     rightClickMode = !rightClickMode;
+    showToolbarBriefly();
     showToast(rightClickMode ? 'Próximo toque: Clic derecho' : 'Modo clic normal');
   });
 
   screenImg.addEventListener('click', function (e) {
+    showToolbarBriefly();
     var type = rightClickMode ? 'rightClick' : 'click';
     rightClickMode = false;
     sendScreenInputFromEl(screenImg, type, e.clientX, e.clientY);
@@ -431,6 +489,37 @@
   if (previewImg) {
     previewImg.addEventListener('click', function (e) {
       sendScreenInputFromEl(previewImg, 'click', e.clientX, e.clientY);
+    });
+  }
+
+  var inicioDockEl = document.getElementById('inicio-dock-list');
+  if (inicioDockEl) {
+    inicioDockEl.addEventListener('click', function (e) {
+      var t = e.target || e.srcElement;
+      while (t && t !== inicioDockEl && !t.getAttribute('data-app-name')) {
+        t = t.parentNode;
+      }
+      if (!t || !t.getAttribute) return;
+      var appName = t.getAttribute('data-app-name');
+      var appPath = t.getAttribute('data-app-path');
+      if (appName) {
+        sendAction('launch-app', { name: appName, appPath: appPath });
+      }
+    });
+  }
+
+  var tendederoListEl = document.getElementById('tendedero-list');
+  if (tendederoListEl) {
+    tendederoListEl.addEventListener('click', function (e) {
+      var t = e.target || e.srcElement;
+      while (t && t !== tendederoListEl && !t.getAttribute('data-tend-text')) {
+        t = t.parentNode;
+      }
+      if (!t || !t.getAttribute) return;
+      var txt = t.getAttribute('data-tend-text');
+      if (txt) {
+        sendAction('tendedero-copy', { text: txt });
+      }
     });
   }
 
@@ -443,19 +532,19 @@
     var vStatus = document.getElementById('virtual-screen-status');
     if (btnVirtual && btnOpenScreen && vStatus) {
       if (vdisp.active) {
-        btnVirtual.innerHTML = 'Detener Escritorio Extendido';
+        btnVirtual.innerHTML = 'Detener Pantalla';
         btnVirtual.className = 'deck-btn deck-btn-rose full-btn';
         btnOpenScreen.className = 'deck-btn deck-btn-emerald full-btn';
-        vStatus.innerHTML = 'Activo (' + (vdisp.resolution || '1024x600') + ') — Tocá la vista para hacer clic';
+        vStatus.innerHTML = 'Activo (' + (vdisp.mirrorMain ? 'Espejo' : 'Extendido') + ' ' + (vdisp.resolution || '1024x600') + ')';
         if (previewBox && previewImg) {
           previewBox.className = 'screen-preview-box';
           if (!streamActiveUrl) {
-            streamActiveUrl = '/api/screen/stream?p=' + (new Date().getTime());
+            streamActiveUrl = buildStreamUrl('p');
             previewImg.src = streamActiveUrl;
           }
         }
       } else {
-        btnVirtual.innerHTML = 'Activar Escritorio Extendido';
+        btnVirtual.innerHTML = 'Activar Pantalla';
         btnVirtual.className = 'deck-btn deck-btn-cyan full-btn';
         btnOpenScreen.className = 'deck-btn deck-btn-emerald full-btn hidden';
         vStatus.innerHTML = 'Inactivo';
@@ -616,6 +705,51 @@
         zHtml += '</div>';
       }
       zabListEl.innerHTML = zHtml;
+    }
+
+    // Inicio Tab: Barra de Tareas
+    if (inicioDockEl) {
+      if (dockApps.length === 0) {
+        inicioDockEl.innerHTML = '<div' + clsAttr('empty-state') + '>Sin aplicaciones abiertas o fijadas</div>';
+      } else {
+        var idockHtml = '';
+        for (i = 0; i < dockApps.length; i++) {
+          var da = dockApps[i];
+          var dName = da.name || 'App';
+          var dInit = dName.charAt(0).toUpperCase();
+          idockHtml += '<button type="button"' + clsAttr('dock-btn') + ' data-app-name="' + escapeText(dName) + '" data-app-path="' + escapeText(da.path || '') + '">';
+          idockHtml += '<span' + clsAttr('dock-badge') + '>' + escapeText(dInit) + '</span>' + escapeText(dName);
+          idockHtml += '</button>';
+        }
+        inicioDockEl.innerHTML = idockHtml;
+      }
+    }
+
+    // Inicio Tab: Tendedero (Text + Image captures)
+    var tendItems = state.tendedero || [];
+    if (tendederoListEl) {
+      if (tendItems.length === 0) {
+        tendederoListEl.innerHTML = '<div' + clsAttr('empty-state') + '>Sin capturas recientes</div>';
+      } else {
+        var tHtml = '';
+        var tLimit = Math.min(tendItems.length, 8);
+        for (i = 0; i < tLimit; i++) {
+          var ti = tendItems[i];
+          if (ti.type === 'text' && ti.text) {
+            tHtml += '<div' + clsAttr('tend-card') + ' data-tend-text="' + escapeText(ti.text) + '">';
+            tHtml += '<span' + clsAttr('tend-badge tend-badge-txt') + '>Texto (Toc&aacute; para copiar al Mac)</span>';
+            tHtml += '<div' + clsAttr('tend-text') + '>' + escapeText(ti.text) + '</div>';
+            tHtml += '</div>';
+          } else if (ti.filePath) {
+            var imgSrc = '/api/tendedero/image?path=' + encodeURIComponent(ti.filePath) + (authToken ? '&token=' + encodeURIComponent(authToken) : '');
+            tHtml += '<div' + clsAttr('tend-card') + '>';
+            tHtml += '<span' + clsAttr('tend-badge tend-badge-img') + '>' + escapeText(ti.fileName || 'Imagen') + '</span>';
+            tHtml += '<img' + clsAttr('tend-img') + ' src="' + imgSrc + '" alt="Captura">';
+            tHtml += '</div>';
+          }
+        }
+        tendederoListEl.innerHTML = tHtml;
+      }
     }
   }
 
