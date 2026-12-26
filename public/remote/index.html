@@ -151,9 +151,12 @@
 
         <!-- Col 3: Tendedero (Capturas de Texto e Imagen) -->
         <div class="bento-col">
-          <div class="glass-card tendedero-panel">
-            <div class="section-title">Tendedero (Capturas)</div>
-            <div id="tendedero-list" class="tendedero-grid">
+          <div id="tendedero-panel" class="glass-card tendedero-panel clickable">
+            <div class="summary-header">
+              <span class="section-title" style="margin-bottom:0">Tendedero (Capturas)</span>
+              <span id="tendedero-count-badge" class="weather-pill">Ver todas</span>
+            </div>
+            <div id="tendedero-list" class="tendedero-grid mt-8">
               <div class="empty-state">Sin capturas recientes</div>
             </div>
           </div>
@@ -262,6 +265,20 @@
         <div class="empty-state">Cargando barra...</div>
       </div>
     </footer>
+
+    <!-- TENDEDERO ALL CAPTURES MODAL -->
+    <div id="tendedero-modal" class="modal-backdrop hidden">
+      <div class="glass-card weather-modal-card">
+        <div class="modal-header">
+          <div>
+            <div class="wm-title">Tendedero · Todas las capturas</div>
+            <div class="wm-sub">Tocá cualquier captura para copiarla al portapapeles del Mac</div>
+          </div>
+          <button type="button" id="btn-tm-close" class="mini-btn mini-btn-rose">Cerrar</button>
+        </div>
+        <div id="tm-grid" class="tm-grid"></div>
+      </div>
+    </div>
 
     <!-- WEATHER 10-DAY + HOURLY MODAL -->
     <div id="weather-modal" class="modal-backdrop hidden">

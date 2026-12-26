@@ -1000,3 +1000,9 @@ html, body {
   font-size: 9.5px;
   color: var(--cyan);
 }
+
+.tm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}

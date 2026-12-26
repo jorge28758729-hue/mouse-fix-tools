@@ -2541,13 +2541,32 @@ async function handleRemoteAction(action, payload = {}) {
         return virtualDisplay.stop();
       }
       return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps, mirrorMain: payload?.mirrorMain });
-    case 'tendedero-copy':
+    case 'tendedero-copy': {
+      const { clipboard, nativeImage } = require('electron');
       if (payload?.text) {
-        const { clipboard } = require('electron');
         clipboard.writeText(String(payload.text));
         return { ok: true, message: 'Texto copiado al portapapeles del Mac' };
       }
-      return { ok: false, error: 'Sin texto para copiar' };
+      if (payload?.filePath) {
+        const os = require('node:os');
+        const allowedDir = path.resolve(os.homedir(), 'Library', 'Application Support', 'Tendedero', 'Screenshots');
+        const desktopDir = path.resolve(os.homedir(), 'Desktop');
+        const resolved = path.resolve(String(payload.filePath));
+        const inAllowed =
+          resolved.startsWith(allowedDir + path.sep) ||
+          resolved.startsWith(desktopDir + path.sep);
+        if (!inAllowed || !fs.existsSync(resolved)) {
+          return { ok: false, error: 'Imagen no encontrada' };
+        }
+        const img = nativeImage.createFromPath(resolved);
+        if (img.isEmpty()) {
+          return { ok: false, error: 'No se pudo leer la imagen' };
+        }
+        clipboard.writeImage(img);
+        return { ok: true, message: 'Imagen copiada al portapapeles del Mac' };
+      }
+      return { ok: false, error: 'Sin contenido para copiar' };
+    }
     case 'virtual-screen-stop':
       return virtualDisplay.stop();
     default:

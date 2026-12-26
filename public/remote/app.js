@@ -29,10 +29,14 @@
   const floatingDockEl = document.getElementById('floating-dock');
   const dockWrapperEl = document.getElementById('dock-wrapper');
   const tendederoListEl = document.getElementById('tendedero-list');
+  const tendederoPanelEl = document.getElementById('tendedero-panel');
+  const tendederoModalEl = document.getElementById('tendedero-modal');
+  const tmGridEl = document.getElementById('tm-grid');
   const toastEl = document.getElementById('toast');
   const weatherModalEl = document.getElementById('weather-modal');
   let dockHideTimer = null;
   let latestWeatherData = null;
+  let latestTendederoItems = [];
   let selectedWeatherDayIdx = 0;
 
   const pad2 = (n) => (n < 10 ? `0${n}` : String(n));
@@ -297,11 +301,53 @@
     });
   });
 
-  /* ---- Tendedero Click ---- */
-  tendederoListEl.addEventListener('click', (e) => {
-    const card = e.target.closest('[data-tend-text]');
-    if (!card) return;
-    sendAction('tendedero-copy', { text: card.getAttribute('data-tend-text') });
+  /* ---- Tendedero Click & All-Captures Modal ---- */
+  function renderTendederoCards(items) {
+    if (!items || items.length === 0) {
+      return '<div class="empty-state">Sin capturas recientes</div>';
+    }
+    return items.map((ti) => {
+      if (ti.type === 'text' && ti.text) {
+        return `<div class="tend-card" data-tend-text="${esc(ti.text)}"><span class="tend-badge tend-badge-txt">Texto · Tocá para copiar</span><div class="tend-text">${esc(ti.text)}</div></div>`;
+      }
+      if (ti.filePath) {
+        const imgSrc = `/api/tendedero/image?path=${encodeURIComponent(ti.filePath)}${authToken ? `&token=${encodeURIComponent(authToken)}` : ''}`;
+        return `<div class="tend-card" data-tend-file="${esc(ti.filePath)}"><span class="tend-badge tend-badge-img">${esc(ti.fileName || 'Imagen')} · Copiar</span><img class="tend-img" src="${imgSrc}" alt="Captura"></div>`;
+      }
+      return '';
+    }).join('');
+  }
+
+  function handleTendederoCopyClick(e) {
+    const card = e.target.closest('[data-tend-text], [data-tend-file]');
+    if (!card) return false;
+    e.stopPropagation();
+    const txt = card.getAttribute('data-tend-text');
+    const filePath = card.getAttribute('data-tend-file');
+    if (txt) {
+      sendAction('tendedero-copy', { text: txt });
+    } else if (filePath) {
+      sendAction('tendedero-copy', { filePath });
+    }
+    return true;
+  }
+
+  tendederoPanelEl?.addEventListener('click', (e) => {
+    if (handleTendederoCopyClick(e)) return;
+    tmGridEl.innerHTML = renderTendederoCards(latestTendederoItems);
+    tendederoModalEl.classList.remove('hidden');
+  });
+
+  document.getElementById('btn-tm-close')?.addEventListener('click', () => {
+    tendederoModalEl.classList.add('hidden');
+  });
+
+  tendederoModalEl?.addEventListener('click', (e) => {
+    if (e.target === tendederoModalEl) {
+      tendederoModalEl.classList.add('hidden');
+      return;
+    }
+    handleTendederoCopyClick(e);
   });
 
   /* ---- Countdown & Reminders ---- */
@@ -512,19 +558,12 @@
     }
 
     // Tendedero
-    if (tendItems.length === 0) {
-      tendederoListEl.innerHTML = '<div class="empty-state">Sin capturas recientes</div>';
-    } else {
-      tendederoListEl.innerHTML = tendItems.slice(0, 8).map((ti) => {
-        if (ti.type === 'text' && ti.text) {
-          return `<div class="tend-card" data-tend-text="${esc(ti.text)}"><span class="tend-badge tend-badge-txt">Texto · Tocá para copiar</span><div class="tend-text">${esc(ti.text)}</div></div>`;
-        }
-        if (ti.filePath) {
-          const imgSrc = `/api/tendedero/image?path=${encodeURIComponent(ti.filePath)}${authToken ? `&token=${encodeURIComponent(authToken)}` : ''}`;
-          return `<div class="tend-card"><span class="tend-badge tend-badge-img">${esc(ti.fileName || 'Imagen')}</span><img class="tend-img" src="${imgSrc}" alt="Captura"></div>`;
-        }
-        return '';
-      }).join('');
+    latestTendederoItems = tendItems;
+    const tendBadge = document.getElementById('tendedero-count-badge');
+    if (tendBadge) tendBadge.textContent = `${tendItems.length} · Ver todas`;
+    tendederoListEl.innerHTML = renderTendederoCards(tendItems.slice(0, 4));
+    if (tendederoModalEl && !tendederoModalEl.classList.contains('hidden')) {
+      tmGridEl.innerHTML = renderTendederoCards(tendItems);
     }
 
     // Countdown & Reminders
