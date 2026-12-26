@@ -552,30 +552,50 @@ export default function FloatingTopBar() {
               <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
               <div className={`flex items-center gap-1.5 shrink-0 ${isVertical ? 'flex-col' : 'flex-row'}`}>
                 {config.metrics?.net !== false && (
-                  pingState?.active ? (
-                    <motion.button
-                      whileHover={hoverAnim}
-                      animate={getClickAnimate('m-net')}
-                      onMouseEnter={(e) =>
-                        showLabel(
-                          e,
-                          `Ping ${pingState.target}: ${pingState.lastMs !== null ? `${pingState.lastMs}ms` : 'TIMEOUT'} (Pérdida ${pingState.lossPct}%)`
-                        )
-                      }
-                      onMouseLeave={hideLabel}
-                      onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
-                      className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
-                        pingState.lastMs === null
-                          ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
-                          : pingState.lastMs > 120
-                          ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
-                          : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                      }`}
-                    >
-                      <Activity size={12} />
-                      <span>{pingState.lastMs !== null ? `${pingState.lastMs}ms` : 'ERR'}</span>
-                    </motion.button>
-                  ) : (
+                  pingState?.active ? (() => {
+                    const items = pingState.items || [];
+                    const activeItems = items.filter((i) => i.active);
+                    const primary = items.find((i) => i.id === pingState.selectedId) || activeItems[0] || items[0];
+                    const hasAlert = Boolean(pingState.hasAnyAlert);
+                    const tooltipText = items
+                      .filter((i) => i.active || i.hasAlert)
+                      .map((i) => {
+                        const icon = i.hasAlert ? '🔴' : '🟢';
+                        const msTxt = i.lastMs !== null ? `${i.lastMs}ms` : 'ERR';
+                        const extra = i.hasAlert && i.alertReason ? ` - ${i.alertReason}` : ` (${i.lossPct}% pérd)`;
+                        return `${icon} ${i.target}: ${msTxt}${extra}`;
+                      })
+                      .join(' | ');
+
+                    return (
+                      <motion.button
+                        whileHover={hoverAnim}
+                        animate={getClickAnimate('m-net')}
+                        onMouseEnter={(e) => showLabel(e, tooltipText || 'Monitor de Ping')}
+                        onMouseLeave={hideLabel}
+                        onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
+                        className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
+                          hasAlert
+                            ? 'bg-rose-500/30 border-rose-400/80 text-rose-100 animate-pulse'
+                            : primary?.lastMs > 120
+                            ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                            : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                        }`}
+                      >
+                        <Activity size={12} />
+                        <span>
+                          {hasAlert
+                            ? pingState.alertCount > 1
+                              ? `! ${pingState.alertCount} ERR`
+                              : 'ERR'
+                            : primary?.lastMs !== null && primary?.lastMs !== undefined
+                            ? `${primary.lastMs}ms`
+                            : 'PING'}
+                          {pingState.activeCount > 1 && !hasAlert ? ` · ${pingState.activeCount}` : ''}
+                        </span>
+                      </motion.button>
+                    );
+                  })() : (
                     <motion.button
                       whileHover={hoverAnim}
                       animate={getClickAnimate('m-net')}

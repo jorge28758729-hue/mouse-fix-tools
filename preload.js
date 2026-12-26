@@ -91,7 +91,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   getPingState: () => ipcRenderer.invoke('ping-get-state'),
   startPing: (target) => ipcRenderer.invoke('ping-start', target),
-  stopPing: () => ipcRenderer.invoke('ping-stop'),
+  stopPing: (id) => ipcRenderer.invoke('ping-stop', id),
+  stopAllPings: () => ipcRenderer.invoke('ping-stop-all'),
+  removePing: (id) => ipcRenderer.invoke('ping-remove', id),
+  selectPing: (id) => ipcRenderer.invoke('ping-select', id),
   onPingUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('ping-update', subscription);

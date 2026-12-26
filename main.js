@@ -5,7 +5,7 @@ const { spawn, exec, execFile } = require('child_process');
 const fs = require('fs');
 const { getTopProcesses, killProcessSafe } = require('./lib/process-manager');
 const { createWeatherService } = require('./lib/weather-service');
-const { createPingMonitor } = require('./lib/ping-monitor');
+const { createPingManager } = require('./lib/ping-monitor');
 const { getDateKey, shouldTriggerReminder } = require('./lib/clock-tools');
 const {
   isValidVideoFile,
@@ -55,7 +55,7 @@ const MAX_NET_HISTORY = 60;
 const APP_NAME = 'MOUSE FIX';
 const configPath = path.join(app.getPath('userData'), 'button-config.json');
 const weatherService = createWeatherService();
-const pingMonitor = createPingMonitor({
+const pingMonitor = createPingManager({
   onUpdate: (pingState) => {
     if (popoverWindow && !popoverWindow.isDestroyed()) {
       popoverWindow.webContents.send('ping-update', pingState);
@@ -1064,7 +1064,7 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
   app.isQuiting = true;
-  pingMonitor.stop(false);
+  pingMonitor.stopAll();
   if (reminderLoopTimer) {
     clearInterval(reminderLoopTimer);
     reminderLoopTimer = null;
@@ -2012,7 +2012,10 @@ ipcMain.on('weather-hide-popover', () => {
 // ─── Ping Monitor IPCs ────────────────────────────────────────────────────────
 ipcMain.handle('ping-get-state', () => pingMonitor.getState());
 ipcMain.handle('ping-start', (event, target) => pingMonitor.start(target));
-ipcMain.handle('ping-stop', () => pingMonitor.stop(true));
+ipcMain.handle('ping-stop', (event, id) => pingMonitor.stop(id));
+ipcMain.handle('ping-stop-all', () => pingMonitor.stopAll());
+ipcMain.handle('ping-remove', (event, id) => pingMonitor.remove(id));
+ipcMain.handle('ping-select', (event, id) => pingMonitor.select(id));
 
 // ─── Reminders & Countdown ────────────────────────────────────────────────────
 let reminderLoopTimer = null;
