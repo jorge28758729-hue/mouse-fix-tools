@@ -672,6 +672,9 @@ final class MenuBarController {
 
 @MainActor
 class TouchBarTappableView: NSView, NSGestureRecognizerDelegate {
+    static var clickAnim: String = "fireworks"
+    static var accentColorHex: String = "#38bdf8"
+
     private var lastTriggerTime: TimeInterval = 0
     private var lastLongPressTime: TimeInterval = 0
     private var clickRecognizer: NSClickGestureRecognizer?
@@ -733,7 +736,159 @@ class TouchBarTappableView: NSView, NSGestureRecognizerDelegate {
         guard now - lastLongPressTime > 0.7 else { return }
         guard now - lastTriggerTime > 0.22 else { return }
         lastTriggerTime = now
+        playClickEffect()
         onDirectTap()
+    }
+
+    private func parsedAccentNSColor() -> NSColor {
+        let clean = TouchBarTappableView.accentColorHex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        if clean.count == 6, let val = UInt32(clean, radix: 16) {
+            return nsColor(hex: val)
+        }
+        return nsColor(hex: 0x38BDF8)
+    }
+
+    private func centeredTransform(_ inner: CATransform3D) -> CATransform3D {
+        let cx = bounds.width / 2.0
+        let cy = bounds.height / 2.0
+        let toCenter = CATransform3DMakeTranslation(cx, cy, 0)
+        let fromCenter = CATransform3DMakeTranslation(-cx, -cy, 0)
+        return CATransform3DConcat(CATransform3DConcat(fromCenter, inner), toCenter)
+    }
+
+    private func playClickEffect() {
+        let effect = TouchBarTappableView.clickAnim
+        guard effect != "none" else { return }
+        wantsLayer = true
+        guard let hostLayer = self.layer else { return }
+        hostLayer.masksToBounds = false
+        let accent = parsedAccentNSColor()
+
+        switch effect {
+        case "fireworks":
+            let palette: [NSColor] = [
+                accent,
+                nsColor(hex: 0xF43F5E),
+                nsColor(hex: 0xF59E0B),
+                nsColor(hex: 0x10B981),
+                nsColor(hex: 0xA855F7),
+                .white,
+            ]
+            let cx = bounds.width / 2.0
+            let cy = bounds.height / 2.0
+            for i in 0..<12 {
+                let angle = (Double(i) / 12.0) * (2.0 * Double.pi) + Double.random(in: -0.18...0.18)
+                let dist = CGFloat.random(in: 10.0...17.0)
+                let dot = CALayer()
+                dot.frame = CGRect(x: cx - 1.75, y: cy - 1.75, width: 3.5, height: 3.5)
+                dot.cornerRadius = 1.75
+                dot.backgroundColor = palette[i % palette.count].cgColor
+                hostLayer.addSublayer(dot)
+
+                let dest = CGPoint(x: cx + cos(angle) * dist, y: cy + sin(angle) * dist)
+                let posAnim = CABasicAnimation(keyPath: "position")
+                posAnim.fromValue = CGPoint(x: cx, y: cy)
+                posAnim.toValue = dest
+
+                let opAnim = CABasicAnimation(keyPath: "opacity")
+                opAnim.fromValue = 1.0
+                opAnim.toValue = 0.0
+
+                let scAnim = CABasicAnimation(keyPath: "transform.scale")
+                scAnim.fromValue = 1.2
+                scAnim.toValue = 0.25
+
+                let group = CAAnimationGroup()
+                group.animations = [posAnim, opAnim, scAnim]
+                group.duration = 0.42
+                group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                group.isRemovedOnCompletion = false
+                group.fillMode = .forwards
+                dot.add(group, forKey: "fw")
+
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.44) {
+                    dot.removeFromSuperlayer()
+                }
+            }
+
+        case "ripple":
+            let ring = CAShapeLayer()
+            let r: CGFloat = min(bounds.width, bounds.height) * 0.42
+            let cx = bounds.width / 2.0
+            let cy = bounds.height / 2.0
+            ring.frame = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
+            ring.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: r * 2, height: r * 2), transform: nil)
+            ring.fillColor = NSColor.clear.cgColor
+            ring.strokeColor = accent.cgColor
+            ring.lineWidth = 1.8
+            hostLayer.addSublayer(ring)
+
+            let sc = CABasicAnimation(keyPath: "transform.scale")
+            sc.fromValue = 0.35
+            sc.toValue = 2.0
+            let op = CABasicAnimation(keyPath: "opacity")
+            op.fromValue = 0.9
+            op.toValue = 0.0
+            let group = CAAnimationGroup()
+            group.animations = [sc, op]
+            group.duration = 0.38
+            group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            group.isRemovedOnCompletion = false
+            group.fillMode = .forwards
+            ring.add(group, forKey: "ripple")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.40) {
+                ring.removeFromSuperlayer()
+            }
+
+        case "fast-swirl":
+            let anim = CAKeyframeAnimation(keyPath: "transform")
+            anim.values = [
+                CATransform3DIdentity,
+                centeredTransform(CATransform3DMakeRotation(.pi, 0, 0, 1)),
+                centeredTransform(CATransform3DMakeRotation(.pi * 2.0, 0, 0, 1)),
+            ]
+            anim.duration = 0.36
+            anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            hostLayer.add(anim, forKey: "swirl")
+
+        case "flash-shake":
+            let shake = CAKeyframeAnimation(keyPath: "transform.translation.x")
+            shake.values = [0, -4, 4, -3, 3, 0]
+            shake.duration = 0.30
+            hostLayer.add(shake, forKey: "shake")
+
+            let flash = CALayer()
+            flash.frame = bounds
+            flash.cornerRadius = 6
+            flash.backgroundColor = NSColor.white.withAlphaComponent(0.45).cgColor
+            hostLayer.addSublayer(flash)
+            let op = CABasicAnimation(keyPath: "opacity")
+            op.fromValue = 1.0
+            op.toValue = 0.0
+            op.duration = 0.28
+            op.isRemovedOnCompletion = false
+            op.fillMode = .forwards
+            flash.add(op, forKey: "flash")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                flash.removeFromSuperlayer()
+            }
+
+        case "bounce":
+            let anim = CAKeyframeAnimation(keyPath: "transform")
+            anim.values = [
+                CATransform3DIdentity,
+                centeredTransform(CATransform3DMakeScale(1.22, 1.22, 1)),
+                centeredTransform(CATransform3DMakeScale(0.92, 0.92, 1)),
+                centeredTransform(CATransform3DMakeScale(1.06, 1.06, 1)),
+                CATransform3DIdentity,
+            ]
+            anim.duration = 0.36
+            anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            hostLayer.add(anim, forKey: "bounce")
+
+        default:
+            break
+        }
     }
 
     func onDirectTap() {}
@@ -872,6 +1027,320 @@ final class TouchBarNetPillView: TouchBarTappableView {
 
     override func onDirectLongPress() {
         onLongPress()
+    }
+}
+
+@MainActor
+final class TouchBarClockPillView: TouchBarTappableView {
+    private let onTap: () -> Void
+    private var timer: Timer?
+    private var widthConstraint: NSLayoutConstraint!
+    private var styleId: String = "modern-digital"
+    private var accentHex: String = "#38bdf8"
+    private var weatherEmoji: String = ""
+    private var weatherTemp: Int? = nil
+
+    private let hmFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+    private let hFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH"
+        return f
+    }()
+    private let mFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "mm"
+        return f
+    }()
+    private let sFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "ss"
+        return f
+    }()
+    private let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "es_ES")
+        f.dateFormat = "EEE d"
+        return f
+    }()
+
+    init(onTap: @escaping () -> Void) {
+        self.onTap = onTap
+        super.init(frame: NSRect(x: 0, y: 0, width: 64, height: 28))
+        configureDirectTouch(enableLongPress: false)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthConstraint = widthAnchor.constraint(equalToConstant: 64)
+        NSLayoutConstraint.activate([
+            widthConstraint,
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.needsDisplay = true
+            }
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        timer?.invalidate()
+    }
+
+    func updateStyle(_ styleId: String, accentHex: String) {
+        self.styleId = styleId
+        self.accentHex = accentHex
+        let w: CGFloat
+        switch styleId {
+        case "emoji-fun": w = weatherTemp != nil ? 92 : 76
+        case "compact-macos": w = 86
+        case "binary-geek": w = 78
+        case "neon-cyber": w = 74
+        case "analog-classic", "analog-minimal": w = 72
+        case "flip-retro": w = 64
+        default: w = 64
+        }
+        widthConstraint.constant = w
+        needsDisplay = true
+    }
+
+    func updateWeather(emoji: String, temp: Int?) {
+        self.weatherEmoji = emoji
+        self.weatherTemp = temp
+        if styleId == "emoji-fun" {
+            widthConstraint.constant = temp != nil ? 92 : 76
+        }
+        needsDisplay = true
+    }
+
+    private func accentColor() -> NSColor {
+        let clean = accentHex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        if clean.count == 6, let val = UInt32(clean, radix: 16) {
+            return nsColor(hex: val)
+        }
+        return nsColor(hex: 0x38BDF8)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let now = Date()
+        let hh = hFormatter.string(from: now)
+        let mm = mFormatter.string(from: now)
+        let ss = sFormatter.string(from: now)
+        let hm = hmFormatter.string(from: now)
+        let accent = accentColor()
+        let rect = bounds.insetBy(dx: 0.5, dy: 1)
+
+        if styleId == "emoji-fun" {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            nsColor(hex: 0x261B3D).setFill()
+            bg.fill()
+            nsColor(hex: 0xEC4899).withAlphaComponent(0.45).setStroke()
+            bg.lineWidth = 0.9
+            bg.stroke()
+
+            let hour = Calendar.current.component(.hour, from: now)
+            let fallback = hour >= 6 && hour < 12 ? "☀️" : hour >= 12 && hour < 19 ? "🌤️" : hour >= 19 && hour < 22 ? "🌆" : "🌙"
+            let emoji = weatherEmoji.isEmpty ? fallback : weatherEmoji
+            let tempSuffix = weatherTemp != nil ? " \(weatherTemp!)°" : ""
+            let label = "\(emoji) \(hm)\(tempSuffix)" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .bold),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.96),
+            ]
+            let size = label.size(withAttributes: attrs)
+            label.draw(at: NSPoint(x: (bounds.width - size.width) / 2.0, y: (bounds.height - size.height) / 2.0), withAttributes: attrs)
+            return
+        }
+
+        if styleId == "neon-cyber" {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            nsColor(hex: 0x020617).setFill()
+            bg.fill()
+            accent.withAlphaComponent(0.75).setStroke()
+            bg.lineWidth = 1.0
+            bg.stroke()
+
+            let label = "\(hm):\(ss)" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .black),
+                .foregroundColor: accent,
+            ]
+            let size = label.size(withAttributes: attrs)
+            label.draw(at: NSPoint(x: (bounds.width - size.width) / 2.0, y: (bounds.height - size.height) / 2.0), withAttributes: attrs)
+            return
+        }
+
+        if styleId == "flip-retro" {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            nsColor(hex: 0x0B0D13).setFill()
+            bg.fill()
+            NSColor.white.withAlphaComponent(0.18).setStroke()
+            bg.lineWidth = 0.8
+            bg.stroke()
+
+            let boxW: CGFloat = 24
+            let boxH: CGFloat = 20
+            let yBox = (bounds.height - boxH) / 2.0
+            for (idx, part) in [hh, mm].enumerated() {
+                let xBox: CGFloat = idx == 0 ? 5 : bounds.width - boxW - 5
+                let box = NSBezierPath(roundedRect: NSRect(x: xBox, y: yBox, width: boxW, height: boxH), xRadius: 4, yRadius: 4)
+                nsColor(hex: 0x1E222D).setFill()
+                box.fill()
+                NSColor.black.withAlphaComponent(0.55).setStroke()
+                let midLine = NSBezierPath()
+                midLine.move(to: NSPoint(x: xBox, y: bounds.height / 2.0))
+                midLine.line(to: NSPoint(x: xBox + boxW, y: bounds.height / 2.0))
+                midLine.lineWidth = 0.8
+                midLine.stroke()
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .black),
+                    .foregroundColor: NSColor.white,
+                ]
+                let s = part as NSString
+                let sz = s.size(withAttributes: attrs)
+                s.draw(at: NSPoint(x: xBox + (boxW - sz.width) / 2.0, y: yBox + (boxH - sz.height) / 2.0), withAttributes: attrs)
+            }
+            let colon = ":" as NSString
+            let cAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11, weight: .bold),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.5),
+            ]
+            let cSz = colon.size(withAttributes: cAttrs)
+            colon.draw(at: NSPoint(x: (bounds.width - cSz.width) / 2.0, y: (bounds.height - cSz.height) / 2.0), withAttributes: cAttrs)
+            return
+        }
+
+        if styleId == "analog-classic" || styleId == "analog-minimal" {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            nsColor(hex: 0x161B2A).setFill()
+            bg.fill()
+            NSColor.white.withAlphaComponent(0.16).setStroke()
+            bg.lineWidth = 0.8
+            bg.stroke()
+
+            let cx: CGFloat = 15
+            let cy: CGFloat = bounds.height / 2.0
+            let r: CGFloat = 9.5
+            let face = NSBezierPath(ovalIn: NSRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+            (styleId == "analog-minimal" ? NSColor.white.withAlphaComponent(0.08) : nsColor(hex: 0x0F172A)).setFill()
+            face.fill()
+            (styleId == "analog-minimal" ? NSColor.white.withAlphaComponent(0.28) : accent).setStroke()
+            face.lineWidth = 1.0
+            face.stroke()
+
+            let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: now)
+            let sec = Double(comps.second ?? 0)
+            let min = Double(comps.minute ?? 0) + sec / 60.0
+            let hr = Double((comps.hour ?? 0) % 12) + min / 60.0
+
+            func hand(deg: Double, len: CGFloat, color: NSColor, width: CGFloat) {
+                let rad = CGFloat((90.0 - deg) * .pi / 180.0)
+                let p = NSBezierPath()
+                p.move(to: NSPoint(x: cx, y: cy))
+                p.line(to: NSPoint(x: cx + cos(rad) * len, y: cy + sin(rad) * len))
+                p.lineWidth = width
+                p.lineCapStyle = .round
+                color.setStroke()
+                p.stroke()
+            }
+            hand(deg: hr * 30.0, len: 5.0, color: .white, width: 1.5)
+            hand(deg: min * 6.0, len: 7.2, color: nsColor(hex: 0xCBD5E1), width: 1.1)
+            hand(deg: sec * 6.0, len: 7.8, color: accent, width: 0.7)
+
+            let hmStr = hm as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .bold),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.95),
+            ]
+            let sz = hmStr.size(withAttributes: attrs)
+            hmStr.draw(at: NSPoint(x: 29, y: (bounds.height - sz.height) / 2.0), withAttributes: attrs)
+            return
+        }
+
+        if styleId == "binary-geek" {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            nsColor(hex: 0x161B2A).setFill()
+            bg.fill()
+            NSColor.white.withAlphaComponent(0.16).setStroke()
+            bg.lineWidth = 0.8
+            bg.stroke()
+
+            let comps = Calendar.current.dateComponents([.hour, .minute], from: now)
+            let hVal = comps.hour ?? 0
+            let mVal = comps.minute ?? 0
+            let digits = [hVal / 10, hVal % 10, mVal / 10, mVal % 10]
+            for (col, d) in digits.enumerated() {
+                for (row, bit) in [8, 4, 2, 1].enumerated() {
+                    let dotX = 6.0 + CGFloat(col) * 6.0
+                    let dotY = 20.0 - CGFloat(row) * 4.5
+                    let dot = NSBezierPath(ovalIn: NSRect(x: dotX, y: dotY, width: 3.2, height: 3.2))
+                    ((d & bit) != 0 ? accent : NSColor.white.withAlphaComponent(0.14)).setFill()
+                    dot.fill()
+                }
+            }
+            let hmStr = hm as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .bold),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.95),
+            ]
+            let sz = hmStr.size(withAttributes: attrs)
+            hmStr.draw(at: NSPoint(x: 34, y: (bounds.height - sz.height) / 2.0), withAttributes: attrs)
+            return
+        }
+
+        if styleId == "compact-macos" {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            nsColor(hex: 0x161B2A).setFill()
+            bg.fill()
+            NSColor.white.withAlphaComponent(0.16).setStroke()
+            bg.lineWidth = 0.8
+            bg.stroke()
+
+            let dStr = dateFormatter.string(from: now).capitalized
+            let label = "\(dStr) \(hm)" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .semibold),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.92),
+            ]
+            let sz = label.size(withAttributes: attrs)
+            label.draw(at: NSPoint(x: (bounds.width - sz.width) / 2.0, y: (bounds.height - sz.height) / 2.0), withAttributes: attrs)
+            return
+        }
+
+        // modern-digital (default)
+        let bg = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        nsColor(hex: 0x161B2A).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(0.16).setStroke()
+        bg.lineWidth = 0.8
+        bg.stroke()
+
+        let attrStr = NSMutableAttributedString()
+        let mainAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .black),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.96),
+        ]
+        let colonAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .black),
+            .foregroundColor: accent,
+        ]
+        let secAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.48),
+        ]
+        attrStr.append(NSAttributedString(string: hh, attributes: mainAttrs))
+        attrStr.append(NSAttributedString(string: ":", attributes: colonAttrs))
+        attrStr.append(NSAttributedString(string: mm, attributes: mainAttrs))
+        attrStr.append(NSAttributedString(string: ":\(ss)", attributes: secAttrs))
+        let sz = attrStr.size()
+        attrStr.draw(at: NSPoint(x: (bounds.width - sz.width) / 2.0, y: (bounds.height - sz.height) / 2.0))
+    }
+
+    override func onDirectTap() {
+        onTap()
     }
 }
 
@@ -3237,6 +3706,7 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
     private var trayItem: NSCustomTouchBarItem?
     private var isEnabled = false
     private var showBattery = true
+    private var showClock = true
     private var currentMode: TouchBarMode = .dock
     private var dockPlistModDate: Date?
     private var cachedPinned: [(name: String, url: URL, bundleId: String?, icon: NSImage)] = []
@@ -3247,6 +3717,7 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
     private var cpuPill: TouchBarStatPillView!
     private var ramPill: TouchBarStatPillView!
     private var batteryPill: TouchBarBatteryPillView!
+    private var clockPill: TouchBarClockPillView!
 
     private let spotifyService = SpotifyService()
     private var spotifyBackView: TouchBarSpotifyBackView!
@@ -3294,6 +3765,9 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
         batteryPill = TouchBarBatteryPillView(
             onTap: { [weak self] in self?.minimizeToSystemControls() },
             onLongPress: { [weak self] in self?.onOpenPopover("battery") }
+        )
+        clockPill = TouchBarClockPillView(
+            onTap: { [weak self] in self?.onOpenPopover("clock") }
         )
 
         spotifyBackView = TouchBarSpotifyBackView { [weak self] in self?.showDockMode() }
@@ -3444,6 +3918,19 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
     func setBatteryVisible(_ visible: Bool) {
         showBattery = visible
         batteryPill.isHidden = !visible
+    }
+
+    func setClockVisible(_ visible: Bool) {
+        showClock = visible
+        clockPill.isHidden = !visible
+    }
+
+    func updateClockStyle(_ styleId: String, accentHex: String) {
+        clockPill.updateStyle(styleId, accentHex: accentHex)
+    }
+
+    func updateWeather(emoji: String, temp: Int?) {
+        clockPill.updateWeather(emoji: emoji, temp: temp)
     }
 
     private func registerTrayIfNeeded() {
@@ -3617,7 +4104,8 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
         if identifier == monitorsId {
             let item = NSCustomTouchBarItem(identifier: monitorsId)
             batteryPill.isHidden = !showBattery
-            let stack = NSStackView(views: [netPill, cpuPill, ramPill, batteryPill])
+            clockPill.isHidden = !showClock
+            let stack = NSStackView(views: [netPill, cpuPill, ramPill, batteryPill, clockPill])
             stack.orientation = .horizontal
             stack.spacing = 4
             stack.edgeInsets = NSEdgeInsets(top: 1, left: 4, bottom: 1, right: 4)
@@ -3821,8 +4309,12 @@ final class NovaTouchBarController: NSObject, NSTouchBarDelegate {
 final class NovaBarDelegate: NSObject, NSApplicationDelegate {
     private var showMenuBar: Bool
     private var enableTouchBar: Bool
+    private var enableTouchBarClock: Bool
     private var enableTendedero: Bool
     private var batteryMode: String
+    private var clickAnim: String
+    private var clockStyle: String
+    private var accentColor: String
     private var menuBarController: MenuBarController?
     private var touchBarController: NovaTouchBarController?
     private let tendederoManager = TendederoManager()
@@ -3830,11 +4322,24 @@ final class NovaBarDelegate: NSObject, NSApplicationDelegate {
     private let sampler = SystemMetricsSampler()
     private var timer: Timer?
 
-    init(showMenuBar: Bool, enableTouchBar: Bool, enableTendedero: Bool, batteryMode: String) {
+    init(
+        showMenuBar: Bool,
+        enableTouchBar: Bool,
+        enableTouchBarClock: Bool,
+        enableTendedero: Bool,
+        batteryMode: String,
+        clickAnim: String,
+        clockStyle: String,
+        accentColor: String
+    ) {
         self.showMenuBar = showMenuBar
         self.enableTouchBar = enableTouchBar
+        self.enableTouchBarClock = enableTouchBarClock
         self.enableTendedero = enableTendedero
         self.batteryMode = batteryMode
+        self.clickAnim = clickAnim
+        self.clockStyle = clockStyle
+        self.accentColor = accentColor
     }
 
     private var showBatteryInMenuBar: Bool {
@@ -3867,7 +4372,11 @@ final class NovaBarDelegate: NSObject, NSApplicationDelegate {
                 "source": "touchbar",
             ])
         }
+        TouchBarTappableView.clickAnim = clickAnim
+        TouchBarTappableView.accentColorHex = accentColor
         touchBarController?.setBatteryVisible(showBatteryInTouchBar)
+        touchBarController?.setClockVisible(enableTouchBarClock)
+        touchBarController?.updateClockStyle(clockStyle, accentHex: accentColor)
         touchBarController?.setEnabled(enableTouchBar)
 
         clotheslineController = TendederoClotheslineController(manager: tendederoManager)
@@ -3880,6 +4389,8 @@ final class NovaBarDelegate: NSObject, NSApplicationDelegate {
 
         startStdinReader()
         startMetricsTimer()
+        startWorkspaceObserver()
+        emitOpenWindows()
 
         IPCEmitter.shared.send([
             "type": "ready",
@@ -3894,6 +4405,38 @@ final class NovaBarDelegate: NSObject, NSApplicationDelegate {
         clotheslineController?.teardown()
         touchBarController?.teardown()
         menuBarController?.teardown()
+    }
+
+    private func startWorkspaceObserver() {
+        let nc = NSWorkspace.shared.notificationCenter
+        let names: [Notification.Name] = [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+            NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.didHideApplicationNotification,
+            NSWorkspace.didUnhideApplicationNotification,
+        ]
+        for name in names {
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.emitOpenWindows()
+                }
+            }
+        }
+    }
+
+    private func emitOpenWindows() {
+        let apps: [[String: String]] = NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular else { return nil }
+            let name = (app.localizedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty || name == "MOUSE FIX" || name == "Electron" { return nil }
+            let path = app.bundleURL?.path ?? ""
+            return ["name": name, "path": path]
+        }
+        IPCEmitter.shared.send([
+            "type": "open-windows",
+            "apps": apps,
+        ])
     }
 
     private func startMetricsTimer() {
@@ -3951,14 +4494,36 @@ final class NovaBarDelegate: NSObject, NSApplicationDelegate {
                 enableTouchBar = touch
                 touchBarController?.setEnabled(touch)
             }
+            if let clk = payload["enableTouchBarClock"] as? Bool {
+                enableTouchBarClock = clk
+                touchBarController?.setClockVisible(clk)
+            }
             if let tend = payload["enableTendedero"] as? Bool {
                 enableTendedero = tend
                 clotheslineController?.setEnabled(tend)
             }
+            if let anim = payload["clickAnim"] as? String {
+                clickAnim = anim
+                TouchBarTappableView.clickAnim = anim
+            }
+            if let acc = payload["accentColor"] as? String {
+                accentColor = acc
+                TouchBarTappableView.accentColorHex = acc
+            }
+            if let clkStyle = payload["clockStyle"] as? String {
+                clockStyle = clkStyle
+            }
+            touchBarController?.updateClockStyle(clockStyle, accentHex: accentColor)
+        case "weather":
+            let emoji = (payload["emoji"] as? String) ?? ""
+            let temp = payload["temp"] as? Int
+            touchBarController?.updateWeather(emoji: emoji, temp: temp)
         case "touchbar-present":
             if enableTouchBar {
                 touchBarController?.present()
             }
+        case "list-windows":
+            emitOpenWindows()
         case "quit":
             NSApp.terminate(nil)
         default:
@@ -3990,9 +4555,13 @@ func parseStringArg(_ prefix: String, defaultValue: String) -> String {
 
 let showMenuBarArg = parseBoolArg("--menu-bar=", defaultValue: true)
 let enableTouchBarArg = parseBoolArg("--touch-bar=", defaultValue: true)
+let enableTouchBarClockArg = parseBoolArg("--touch-bar-clock=", defaultValue: true)
 let enableTendederoArg = parseBoolArg("--tendedero=", defaultValue: true)
 let batteryModeRaw = parseStringArg("--battery-mode=", defaultValue: "both")
 let batteryModeArg = ["off", "menubar", "touchbar", "both"].contains(batteryModeRaw) ? batteryModeRaw : "both"
+let clickAnimArg = parseStringArg("--click-anim=", defaultValue: "fireworks")
+let clockStyleArg = parseStringArg("--clock-style=", defaultValue: "modern-digital")
+let accentColorArg = parseStringArg("--accent-color=", defaultValue: "#38bdf8")
 
 let app = MainActor.assumeIsolated {
     let instance = NSApplication.shared
@@ -4000,8 +4569,12 @@ let app = MainActor.assumeIsolated {
     let delegate = NovaBarDelegate(
         showMenuBar: showMenuBarArg,
         enableTouchBar: enableTouchBarArg,
+        enableTouchBarClock: enableTouchBarClockArg,
         enableTendedero: enableTendederoArg,
-        batteryMode: batteryModeArg
+        batteryMode: batteryModeArg,
+        clickAnim: clickAnimArg,
+        clockStyle: clockStyleArg,
+        accentColor: accentColorArg
     )
     instance.delegate = delegate
     return instance

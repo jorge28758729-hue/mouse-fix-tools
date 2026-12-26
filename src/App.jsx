@@ -3,10 +3,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { 
   MousePointer2, Settings2, Plus, Trash2, Settings, Monitor, Zap, Cpu, Check, X,
   Keyboard, AppWindow, Globe, ArrowLeft, ArrowRight, XCircle, Search, MousePointerClick,
-  Camera, Activity, AlertTriangle, Layers, BatteryCharging, Film, Hand
+  Camera, Activity, AlertTriangle, Layers, BatteryCharging, Film, Hand, PanelTop, Clock
 } from 'lucide-react';
 import WallpaperTab from './components/WallpaperTab';
 import TrackpadTab from './components/TrackpadTab';
+import FloatingBarTab from './components/FloatingBarTab';
 
 function extractButtonBindings(config) {
   if (!config || typeof config !== 'object') return {};
@@ -88,8 +89,10 @@ const App = () => {
   const [autoStart, setAutoStart] = useState(false);
   const [showMenuBarMonitor, setShowMenuBarMonitor] = useState(true);
   const [enableTouchBar, setEnableTouchBar] = useState(true);
+  const [enableTouchBarClock, setEnableTouchBarClock] = useState(true);
   const [enableTendedero, setEnableTendedero] = useState(true);
   const [batteryMode, setBatteryMode] = useState('both');
+  const [floatingBarConfig, setFloatingBarConfig] = useState(null);
   const [pockRunning, setPockRunning] = useState(false);
   const [isQuittingPock, setIsQuittingPock] = useState(false);
   const [tendederoRunning, setTendederoRunning] = useState(false);
@@ -124,11 +127,19 @@ const App = () => {
         setAutoStart(res.autoStart || false);
         setShowMenuBarMonitor(res.showMenuBarMonitor !== false);
         setEnableTouchBar(res.enableTouchBar !== false);
+        setEnableTouchBarClock(res.enableTouchBarClock !== false);
         setEnableTendedero(res.enableTendedero !== false);
         setBatteryMode(res.batteryMode || 'both');
         if (res.trackpadGestures) {
           setTrackpadGestures(res.trackpadGestures);
         }
+      });
+
+      window.electronAPI.getFloatingBarState?.().then((res) => {
+        if (res?.config) setFloatingBarConfig(res.config);
+      });
+      const offFloatingBar = window.electronAPI.onFloatingBarConfig?.((cfg) => {
+        if (cfg) setFloatingBarConfig(cfg);
       });
 
       const refreshExternalApps = () => {
@@ -148,6 +159,9 @@ const App = () => {
         }
         if (typeof settings?.enableTouchBar === 'boolean') {
           setEnableTouchBar(settings.enableTouchBar);
+        }
+        if (typeof settings?.enableTouchBarClock === 'boolean') {
+          setEnableTouchBarClock(settings.enableTouchBarClock);
         }
         if (typeof settings?.enableTendedero === 'boolean') {
           setEnableTendedero(settings.enableTendedero);
@@ -205,6 +219,7 @@ const App = () => {
         removeListener();
         window.removeEventListener('focus', refreshExternalApps);
         if (offBarSettings) offBarSettings();
+        if (offFloatingBar) offFloatingBar();
       };
     }
   }, [isDetecting, isRecording]);
@@ -253,6 +268,11 @@ const App = () => {
         setPockRunning(Boolean(res?.running));
       });
     }
+  };
+
+  const handleToggleTouchBarClock = (enabled) => {
+    setEnableTouchBarClock(enabled);
+    window.electronAPI?.setBarSettings?.({ enableTouchBarClock: enabled });
   };
 
   const handleChangeBatteryMode = (mode) => {
@@ -435,12 +455,33 @@ const App = () => {
             <Hand size={14} />
             Trackpad (Fn)
           </button>
+          <button
+            onClick={() => setActiveSection('floatingbar')}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
+              activeSection === 'floatingbar'
+                ? 'bg-sky-600/25 text-sky-300 border border-sky-400/30'
+                : 'text-white/50 hover:text-white/80'
+            }`}
+          >
+            <PanelTop size={14} />
+            Barra Flotante
+          </button>
         </div>
       </div>
 
       {activeSection === 'wallpaper' ? (
         <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
           <WallpaperTab />
+        </main>
+      ) : activeSection === 'floatingbar' ? (
+        <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
+          <FloatingBarTab
+            config={floatingBarConfig || {}}
+            onUpdate={async (partial) => {
+              const res = await window.electronAPI?.setFloatingBarConfig?.(partial);
+              if (res?.config) setFloatingBarConfig(res.config);
+            }}
+          />
         </main>
       ) : activeSection === 'trackpad' ? (
         <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
@@ -535,6 +576,17 @@ const App = () => {
                     className={`w-8 h-4 rounded-full transition-colors relative ${enableTouchBar ? 'bg-emerald-500' : 'bg-white/10'}`}
                   >
                     <motion.div animate={{ x: enableTouchBar ? 18 : 2 }} className="w-3 h-3 bg-white rounded-full mt-0.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-xl">
+                  <Clock size={12} className="text-sky-400/70" />
+                  <span className="text-[9px] font-black uppercase text-white/50 tracking-widest">Reloj TB</span>
+                  <button
+                    onClick={() => handleToggleTouchBarClock(!enableTouchBarClock)}
+                    className={`w-8 h-4 rounded-full transition-colors relative ${enableTouchBarClock ? 'bg-sky-500' : 'bg-white/10'}`}
+                  >
+                    <motion.div animate={{ x: enableTouchBarClock ? 18 : 2 }} className="w-3 h-3 bg-white rounded-full mt-0.5" />
                   </button>
                 </div>
 

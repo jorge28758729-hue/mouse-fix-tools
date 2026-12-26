@@ -55,4 +55,64 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('wallpaper-download-progress', subscription);
     return () => ipcRenderer.removeListener('wallpaper-download-progress', subscription);
   },
+  getFloatingBarState: () => ipcRenderer.invoke('floating-bar-get-state'),
+  setFloatingBarConfig: (partial) => ipcRenderer.invoke('floating-bar-set-config', partial),
+  openStartMenu: () => ipcRenderer.send('floating-bar-open-start'),
+  launchFavoriteApp: (appPath) => ipcRenderer.send('floating-bar-launch-app', appPath),
+  focusOpenWindow: (hwnd) => ipcRenderer.send('floating-bar-focus-window', hwnd),
+  toggleTendederoWindow: () => ipcRenderer.send('floating-bar-toggle-tendedero'),
+  openMonitorPopover: (tab) => ipcRenderer.send('floating-bar-open-popover', tab),
+  openMainWindow: () => ipcRenderer.send('floating-bar-open-main'),
+  showBarTooltip: (payload) => ipcRenderer.send('bar-show-tooltip', payload),
+  hideBarTooltip: () => ipcRenderer.send('bar-hide-tooltip'),
+  trimChromeRam: () => ipcRenderer.invoke('trim-chrome-ram'),
+  onFloatingBarConfig: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('floating-bar-config', subscription);
+    return () => ipcRenderer.removeListener('floating-bar-config', subscription);
+  },
+  onOpenWindowsUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('open-windows-update', subscription);
+    return () => ipcRenderer.removeListener('open-windows-update', subscription);
+  },
+  onTendederoUpdated: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('tendedero-updated', subscription);
+    return () => ipcRenderer.removeListener('tendedero-updated', subscription);
+  },
+  getWeather: (force) => ipcRenderer.invoke('weather-get', force),
+  openWeatherPopover: () => ipcRenderer.send('weather-open-popover'),
+  hideWeatherPopover: () => ipcRenderer.send('weather-hide-popover'),
+  onWeatherUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('weather-update', subscription);
+    return () => ipcRenderer.removeListener('weather-update', subscription);
+  },
+  getPingState: () => ipcRenderer.invoke('ping-get-state'),
+  startPing: (target) => ipcRenderer.invoke('ping-start', target),
+  stopPing: () => ipcRenderer.invoke('ping-stop'),
+  onPingUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('ping-update', subscription);
+    return () => ipcRenderer.removeListener('ping-update', subscription);
+  },
+  getReminders: () => ipcRenderer.invoke('reminders-get'),
+  addReminder: (item) => ipcRenderer.invoke('reminders-add', item),
+  toggleReminder: (id) => ipcRenderer.invoke('reminders-toggle', id),
+  deleteReminder: (id) => ipcRenderer.invoke('reminders-delete', id),
+  onRemindersUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('reminders-update', subscription);
+    return () => ipcRenderer.removeListener('reminders-update', subscription);
+  },
+  getCountdownState: () => ipcRenderer.invoke('countdown-get'),
+  startCountdown: (durationMs) => ipcRenderer.invoke('countdown-start', durationMs),
+  pauseCountdown: () => ipcRenderer.invoke('countdown-pause'),
+  resetCountdown: () => ipcRenderer.invoke('countdown-reset'),
+  onCountdownUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('countdown-update', subscription);
+    return () => ipcRenderer.removeListener('countdown-update', subscription);
+  },
 });

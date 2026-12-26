@@ -1,8 +1,12 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, Notification, session } = require('electron');
 const path = require('path');
+const http = require('http');
 const { spawn, exec, execFile } = require('child_process');
 const fs = require('fs');
 const { getTopProcesses, killProcessSafe } = require('./lib/process-manager');
+const { createWeatherService } = require('./lib/weather-service');
+const { createPingMonitor } = require('./lib/ping-monitor');
+const { getDateKey, shouldTriggerReminder } = require('./lib/clock-tools');
 const {
   isValidVideoFile,
   sanitizeWallpaperConfig,
@@ -20,6 +24,17 @@ app.disableHardwareAcceleration();
 
 let mainWindow;
 let popoverWindow = null;
+let floatingBarWindow = null;
+let tooltipWindow = null;
+let weatherWindow = null;
+let openWindowsCache = [];
+const iconCache = new Map();
+let barAutoHideCheckTimer = null;
+let edgeHoverTimer = null;
+let edgeHoverShowTimer = null;
+let windowsPollTimer = null;
+let isTriggerKeyHeld = false;
+let cmdTriggerHoldTimer = null;
 let tray;
 let nativeHelper;
 let barHelper = null;
@@ -39,6 +54,71 @@ const networkHistory = [];
 const MAX_NET_HISTORY = 60;
 const APP_NAME = 'MOUSE FIX';
 const configPath = path.join(app.getPath('userData'), 'button-config.json');
+const weatherService = createWeatherService();
+const pingMonitor = createPingMonitor({
+  onUpdate: (pingState) => {
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('ping-update', pingState);
+    }
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+      floatingBarWindow.webContents.send('ping-update', pingState);
+    }
+  },
+});
+
+const MAX_ICON_CACHE = 60;
+
+async function getCachedFileIcon(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return '';
+  if (iconCache.has(filePath)) return iconCache.get(filePath);
+  const setBounded = (val) => {
+    if (iconCache.size >= MAX_ICON_CACHE) {
+      const oldest = iconCache.keys().next().value;
+      if (oldest !== undefined) iconCache.delete(oldest);
+    }
+    iconCache.set(filePath, val);
+  };
+  try {
+    const img = await app.getFileIcon(filePath, { size: 'normal' });
+    const dataUrl = img && !img.isEmpty() ? img.toDataURL() : '';
+    setBounded(dataUrl);
+    return dataUrl;
+  } catch {
+    setBounded('');
+    return '';
+  }
+}
+
+function isDevServerAlive() {
+  return new Promise((resolve) => {
+    const req = http.get('http://127.0.0.1:5173', { timeout: 300 }, (res) => {
+      res.resume();
+      resolve(true);
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function loadAppPage(win, hashRoute = '') {
+  if (!win || win.isDestroyed()) return;
+  const normalized = hashRoute ? (hashRoute.startsWith('/') ? hashRoute : `/${hashRoute}`) : '';
+  const hasDist = fs.existsSync(path.join(__dirname, 'dist', 'index.html'));
+  if (!app.isPackaged && (await isDevServerAlive())) {
+    const url = normalized ? `http://127.0.0.1:5173/#${normalized}` : 'http://127.0.0.1:5173';
+    win.loadURL(url);
+    return;
+  }
+  if (hasDist) {
+    win.loadFile(path.join(__dirname, 'dist', 'index.html'), normalized ? { hash: normalized } : undefined);
+    return;
+  }
+  const url = normalized ? `http://127.0.0.1:5173/#${normalized}` : 'http://127.0.0.1:5173';
+  win.loadURL(url);
+}
 let lastExecutionTime = 0;
 const EXECUTION_COOLDOWN = 1500; // ms
 let lastModifierDownTime = 0; // Timestamp of last modifier key-down, used to gate Copilot detection
@@ -84,10 +164,36 @@ function loadConfig(forceReload = false) {
     autoStart: false,
     showMenuBarMonitor: true,
     enableTouchBar: true,
+    enableTouchBarClock: true,
     enableTendedero: true,
     batteryMode: 'both',
     wallpaper: sanitizeWallpaperConfig({}),
     trackpadGestures: sanitizeTrackpadGesturesConfig({}),
+    reminders: [],
+    floatingBar: {
+      enabled: true,
+      alwaysVisible: true,
+      edgeHover: true,
+      position: 'top',
+      tendederoPosition: 'top',
+      triggerKey: 'lwin',
+      showStartButton: true,
+      showClock: true,
+      clockStyle: 'minimal',
+      showClockDate: true,
+      showWeather: true,
+      showCpu: true,
+      showRam: true,
+      showNet: true,
+      showBattery: true,
+      showPing: true,
+      hoverAnim: 'levitate',
+      clickAnim: 'fireworks',
+      opacity: 0.72,
+      blur: 18,
+      accentColor: '#38bdf8',
+      favorites: [],
+    },
   };
 
   try {
@@ -215,6 +321,9 @@ function updateBarSettings(settings) {
   if (typeof settings.enableTouchBar === 'boolean') {
     patch.enableTouchBar = settings.enableTouchBar;
   }
+  if (typeof settings.enableTouchBarClock === 'boolean') {
+    patch.enableTouchBarClock = settings.enableTouchBarClock;
+  }
   if (typeof settings.enableTendedero === 'boolean') {
     patch.enableTendedero = settings.enableTendedero;
   }
@@ -228,6 +337,7 @@ function updateBarSettings(settings) {
     cmd: 'config',
     showMenuBar: updated.showMenuBarMonitor !== false,
     enableTouchBar: updated.enableTouchBar !== false,
+    enableTouchBarClock: updated.enableTouchBarClock !== false,
     enableTendedero: updated.enableTendedero !== false,
     batteryMode,
   });
@@ -236,6 +346,7 @@ function updateBarSettings(settings) {
     mainWindow.webContents.send('bar-settings-updated', {
       showMenuBarMonitor: updated.showMenuBarMonitor !== false,
       enableTouchBar: updated.enableTouchBar !== false,
+      enableTouchBarClock: updated.enableTouchBarClock !== false,
       enableTendedero: updated.enableTendedero !== false,
       batteryMode,
     });
@@ -631,6 +742,36 @@ function startNativeHelper() {
           // Filtrar ruido de keyCode 0 si no es el botón A deliberado
           // if (event.keyCode === 0 && (event.button === null || event.button === undefined)) return;
 
+          // Trigger key for Floating Bar (hold Command / Option / Control / Fn / Ctrl+Space to show)
+          if (event.type === 'key-down' || event.type === 'key-up') {
+            const fb = loadConfig().floatingBar || {};
+            if (fb.enabled && !fb.alwaysVisible && isFloatingBarTriggerMac(event, fb.triggerKey)) {
+              const isCmdKey = event.keyCode === 55 || event.keyCode === 54;
+              if (event.type === 'key-down') {
+                isTriggerKeyHeld = true;
+                if (isCmdKey) {
+                  if (!cmdTriggerHoldTimer) {
+                    cmdTriggerHoldTimer = setTimeout(() => {
+                      cmdTriggerHoldTimer = null;
+                      showFloatingBarWindow();
+                    }, 240);
+                  }
+                } else {
+                  showFloatingBarWindow();
+                }
+              } else {
+                isTriggerKeyHeld = false;
+                if (cmdTriggerHoldTimer) {
+                  clearTimeout(cmdTriggerHoldTimer);
+                  cmdTriggerHoldTimer = null;
+                }
+                if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+                  floatingBarWindow.hide();
+                }
+              }
+            }
+          }
+
           // Ignorar modificadores puros para evitar ruido en la detección
           const isModifierKey = SYSTEM_MODIFIER_KEYS.includes(event.keyCode);
           if (buttonId !== 'copilot-button' && (event.button === null || event.button === undefined) && isModifierKey && event.type === 'key-down') {
@@ -792,12 +933,17 @@ function startBarHelper() {
   }
 
   const config = loadConfig();
+  const fb = config.floatingBar || {};
   const batteryMode = VALID_BATTERY_MODES.includes(config.batteryMode) ? config.batteryMode : 'both';
   const args = [
     `--menu-bar=${config.showMenuBarMonitor !== false}`,
     `--touch-bar=${config.enableTouchBar !== false}`,
+    `--touch-bar-clock=${config.enableTouchBarClock !== false}`,
     `--tendedero=${config.enableTendedero !== false}`,
     `--battery-mode=${batteryMode}`,
+    `--click-anim=${fb.clickAnim || 'fireworks'}`,
+    `--clock-style=${fb.clockStyle || 'modern-digital'}`,
+    `--accent-color=${fb.accentColor || '#38bdf8'}`,
   ];
 
   barStartedAt = Date.now();
@@ -830,8 +976,33 @@ function startBarHelper() {
               history: networkHistory,
             });
           }
+          if (floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()) {
+            floatingBarWindow.webContents.send('metrics-update', {
+              latest: latestMetrics,
+              history: networkHistory,
+            });
+          }
         } else if (msg.type === 'toggle-popover') {
-          togglePopover(msg);
+          if (msg.tab === 'clock') {
+            openWeatherPopover();
+          } else {
+            togglePopover(msg);
+          }
+        } else if (msg.type === 'open-windows' && Array.isArray(msg.apps)) {
+          Promise.all(
+            msg.apps.map(async (a) => {
+              const name = String(a?.name || '').trim();
+              const appPath = String(a?.path || '').trim();
+              if (!name) return null;
+              const icon = appPath ? await getCachedFileIcon(appPath) : '';
+              return { hwnd: name, title: name, processName: name, path: appPath, icon };
+            })
+          ).then((list) => {
+            openWindowsCache = list.filter(Boolean);
+            if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+              floatingBarWindow.webContents.send('open-windows-update', openWindowsCache);
+            }
+          }).catch(() => {});
         }
       } catch (e) {
         console.error('Error parsing nova-bar output:', e);
@@ -873,8 +1044,12 @@ app.whenReady().then(() => {
   
   createWindow(!shouldStartHidden);
   createPopoverWindow();
+  createFloatingBarWindow();
   startNativeHelper();
   startBarHelper();
+  startEdgeHoverMonitor();
+  startMacWindowsPolling();
+  startReminderLoop();
   applyWallpaperFromConfig();
   createTray();
 });
@@ -889,6 +1064,43 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
   app.isQuiting = true;
+  pingMonitor.stop(false);
+  if (reminderLoopTimer) {
+    clearInterval(reminderLoopTimer);
+    reminderLoopTimer = null;
+  }
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  if (edgeHoverTimer) {
+    clearInterval(edgeHoverTimer);
+    edgeHoverTimer = null;
+  }
+  if (edgeHoverShowTimer) {
+    clearTimeout(edgeHoverShowTimer);
+    edgeHoverShowTimer = null;
+  }
+  if (windowsPollTimer) {
+    clearInterval(windowsPollTimer);
+    windowsPollTimer = null;
+  }
+  if (barAutoHideCheckTimer) {
+    clearInterval(barAutoHideCheckTimer);
+    barAutoHideCheckTimer = null;
+  }
+  if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+    floatingBarWindow.destroy();
+    floatingBarWindow = null;
+  }
+  if (tooltipWindow && !tooltipWindow.isDestroyed()) {
+    tooltipWindow.destroy();
+    tooltipWindow = null;
+  }
+  if (weatherWindow && !weatherWindow.isDestroyed()) {
+    weatherWindow.destroy();
+    weatherWindow = null;
+  }
   if (barRestartTimer) {
     clearTimeout(barRestartTimer);
     barRestartTimer = null;
@@ -935,6 +1147,7 @@ ipcMain.handle('get-app-status', () => {
     autoStart: config.autoStart,
     showMenuBarMonitor: config.showMenuBarMonitor !== false,
     enableTouchBar: config.enableTouchBar !== false,
+    enableTouchBarClock: config.enableTouchBarClock !== false,
     enableTendedero: config.enableTendedero !== false,
     batteryMode: VALID_BATTERY_MODES.includes(config.batteryMode) ? config.batteryMode : 'both',
     trackpadGestures: sanitizeTrackpadGesturesConfig(config.trackpadGestures),
@@ -978,6 +1191,7 @@ ipcMain.handle('set-bar-settings', (event, settings) => {
     success: true,
     showMenuBarMonitor: updated.showMenuBarMonitor !== false,
     enableTouchBar: updated.enableTouchBar !== false,
+    enableTouchBarClock: updated.enableTouchBarClock !== false,
     enableTendedero: updated.enableTendedero !== false,
     batteryMode: VALID_BATTERY_MODES.includes(updated.batteryMode) ? updated.batteryMode : 'both',
   };
@@ -1303,3 +1517,759 @@ ipcMain.handle('open-accessibility-settings', () => {
   return { success: true };
 });
 
+
+
+// ─── Floating macOS-Style Bar ─────────────────────────────────────────────────
+function getEdgeBounds(pos, hSize, vSize) {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const margin = 10;
+  switch (pos) {
+    case 'bottom':
+      return {
+        width: hSize.width,
+        height: hSize.height,
+        x: Math.round(wa.x + (wa.width - hSize.width) / 2),
+        y: wa.y + wa.height - hSize.height - margin,
+      };
+    case 'left':
+      return {
+        width: vSize.width,
+        height: vSize.height,
+        x: wa.x + margin,
+        y: Math.round(wa.y + (wa.height - vSize.height) / 2),
+      };
+    case 'right':
+      return {
+        width: vSize.width,
+        height: vSize.height,
+        x: wa.x + wa.width - vSize.width - margin,
+        y: Math.round(wa.y + (wa.height - vSize.height) / 2),
+      };
+    case 'top':
+    default:
+      return {
+        width: hSize.width,
+        height: hSize.height,
+        x: Math.round(wa.x + (wa.width - hSize.width) / 2),
+        y: wa.y + margin,
+      };
+  }
+}
+
+function createFloatingBarWindow() {
+  if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+    return floatingBarWindow;
+  }
+
+  const fb = loadConfig().floatingBar || {};
+  const b = getEdgeBounds(fb.position || 'top', { width: 920, height: 74 }, { width: 82, height: 640 });
+
+  floatingBarWindow = new BrowserWindow({
+    x: b.x,
+    y: b.y,
+    width: b.width,
+    height: b.height,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: Boolean(fb.enabled && fb.alwaysVisible),
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: false,
+    },
+  });
+
+  floatingBarWindow.setAlwaysOnTop(true, 'screen-saver');
+  loadAppPage(floatingBarWindow, '/topbar');
+
+  floatingBarWindow.on('closed', () => {
+    floatingBarWindow = null;
+  });
+
+  return floatingBarWindow;
+}
+
+function positionFloatingBarWindow() {
+  if (!floatingBarWindow || floatingBarWindow.isDestroyed()) return;
+  const fb = loadConfig().floatingBar || {};
+  const b = getEdgeBounds(fb.position || 'top', { width: 920, height: 74 }, { width: 82, height: 640 });
+  floatingBarWindow.setBounds(b, false);
+}
+
+function isFloatingBarTriggerMac(event, triggerKey) {
+  const key = triggerKey || 'lwin';
+  const kc = event.keyCode;
+  const flags = event.flags || 0;
+  if (key === 'lwin') return kc === 55 || kc === 54; // Command (⌘)
+  if (key === 'ralt') return kc === 61; // Right Option (⌥)
+  if (key === 'rctrl') return kc === 62; // Right Control (⌃)
+  if (key === 'fn') return kc === 63; // Fn
+  if (key === 'ctrl-space') return kc === 49 && (flags & MODIFIERS.CONTROL) !== 0;
+  return false;
+}
+
+function isCursorNearBarOrEdge(fb) {
+  if (isTriggerKeyHeld) return true;
+  if (!floatingBarWindow || floatingBarWindow.isDestroyed()) return false;
+  const pt = screen.getCursorScreenPoint();
+  const b = floatingBarWindow.getBounds();
+  const pad = 16;
+  const insideBar =
+    pt.x >= b.x - pad &&
+    pt.x <= b.x + b.width + pad &&
+    pt.y >= b.y - pad &&
+    pt.y <= b.y + b.height + pad;
+  if (insideBar) return true;
+
+  const wa = screen.getPrimaryDisplay().bounds;
+  const pos = fb.position || 'top';
+  if (pos === 'top' && pt.y <= wa.y + 2) return true;
+  if (pos === 'bottom' && pt.y >= wa.y + wa.height - 2) return true;
+  if (pos === 'left' && pt.x <= wa.x + 2) return true;
+  if (pos === 'right' && pt.x >= wa.x + wa.width - 2) return true;
+  return false;
+}
+
+function startBarAutoHideCheck() {
+  if (barAutoHideCheckTimer) clearInterval(barAutoHideCheckTimer);
+  let awayCount = 0;
+  barAutoHideCheckTimer = setInterval(() => {
+    const fb = loadConfig().floatingBar || {};
+    if (fb.alwaysVisible || !floatingBarWindow || floatingBarWindow.isDestroyed() || !floatingBarWindow.isVisible()) {
+      clearInterval(barAutoHideCheckTimer);
+      barAutoHideCheckTimer = null;
+      return;
+    }
+    if (isCursorNearBarOrEdge(fb)) {
+      awayCount = 0;
+    } else {
+      awayCount++;
+      if (awayCount >= 3) {
+        clearInterval(barAutoHideCheckTimer);
+        barAutoHideCheckTimer = null;
+        floatingBarWindow.hide();
+        if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
+          tooltipWindow.hide();
+        }
+      }
+    }
+  }, 150);
+}
+
+function showFloatingBarWindow() {
+  const win = createFloatingBarWindow();
+  positionFloatingBarWindow();
+  refreshOpenWindowsMac();
+  if (latestMetrics) {
+    win.webContents.send('metrics-update', { latest: latestMetrics, history: networkHistory });
+  }
+  if (!win.isVisible()) {
+    win.showInactive();
+  }
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.moveTop();
+  const fb = loadConfig().floatingBar || {};
+  if (!fb.alwaysVisible) {
+    startBarAutoHideCheck();
+  }
+}
+
+function startEdgeHoverMonitor() {
+  if (edgeHoverTimer) {
+    clearInterval(edgeHoverTimer);
+    edgeHoverTimer = null;
+  }
+  const initialFb = loadConfig().floatingBar || {};
+  if (!initialFb.enabled || initialFb.alwaysVisible || initialFb.edgeHover === false) {
+    return;
+  }
+  edgeHoverTimer = setInterval(() => {
+    const fb = loadConfig().floatingBar || {};
+    if (!fb.enabled || fb.alwaysVisible || fb.edgeHover === false) {
+      clearInterval(edgeHoverTimer);
+      edgeHoverTimer = null;
+      return;
+    }
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()) return;
+
+    const pt = screen.getCursorScreenPoint();
+    const bounds = screen.getPrimaryDisplay().bounds;
+    const pos = fb.position || 'top';
+    const atEdge =
+      (pos === 'top' && pt.y <= bounds.y + 1) ||
+      (pos === 'bottom' && pt.y >= bounds.y + bounds.height - 2) ||
+      (pos === 'left' && pt.x <= bounds.x + 1) ||
+      (pos === 'right' && pt.x >= bounds.x + bounds.width - 2);
+
+    if (atEdge) {
+      if (!edgeHoverShowTimer) {
+        edgeHoverShowTimer = setTimeout(() => {
+          edgeHoverShowTimer = null;
+          showFloatingBarWindow();
+        }, 180);
+      }
+    } else if (edgeHoverShowTimer) {
+      clearTimeout(edgeHoverShowTimer);
+      edgeHoverShowTimer = null;
+    }
+  }, 100);
+}
+
+function refreshOpenWindowsMac() {
+  if (process.platform !== 'darwin') return;
+  const script = 'tell application "System Events" to get {name, POSIX path of (application file)} of every application process whose background only is false';
+  execFile('/usr/bin/osascript', ['-e', script], { timeout: 2000 }, async (err, stdout) => {
+    if (err || !stdout) return;
+    try {
+      const parts = stdout.trim().split(', ');
+      const half = Math.floor(parts.length / 2);
+      const names = parts.slice(0, half);
+      const paths = parts.slice(half);
+      const results = await Promise.all(
+        names.map(async (name, i) => {
+          const appNameClean = String(name || '').trim();
+          const appPath = String(paths[i] || '').trim();
+          if (!appNameClean || appNameClean === 'Electron' || appNameClean === 'MOUSE FIX') return null;
+          const icon = appPath ? await getCachedFileIcon(appPath) : '';
+          return {
+            hwnd: appNameClean,
+            title: appNameClean,
+            processName: appNameClean,
+            path: appPath,
+            icon,
+          };
+        })
+      );
+      openWindowsCache = results.filter(Boolean);
+      if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+        floatingBarWindow.webContents.send('open-windows-update', openWindowsCache);
+      }
+    } catch {}
+  });
+}
+
+function startMacWindowsPolling() {
+  if (windowsPollTimer) {
+    clearInterval(windowsPollTimer);
+    windowsPollTimer = null;
+  }
+  if (barHelper && !barHelper.killed) {
+    sendBarCommand({ cmd: 'list-windows' });
+  } else {
+    refreshOpenWindowsMac();
+  }
+}
+
+function hideFloatingBarIfAuto() {
+  const fb = loadConfig().floatingBar || {};
+  if (!fb.alwaysVisible && floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()) {
+    floatingBarWindow.hide();
+  }
+  if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
+    tooltipWindow.hide();
+  }
+}
+
+ipcMain.handle('floating-bar-get-state', async () => {
+  const cfg = loadConfig().floatingBar || {};
+  const favorites = await Promise.all(
+    (cfg.favorites || []).map(async (f) => ({
+      ...f,
+      icon: f.icon || (await getCachedFileIcon(f.path)),
+    }))
+  );
+  return {
+    config: { ...cfg, favorites },
+    openWindows: openWindowsCache,
+    tendederoCount: 0,
+  };
+});
+
+ipcMain.handle('floating-bar-set-config', async (event, partial = {}) => {
+  const current = loadConfig().floatingBar || {};
+  const merged = { ...current, ...(partial || {}) };
+  if (Array.isArray(merged.favorites)) {
+    merged.favorites = await Promise.all(
+      merged.favorites.map(async (f) => ({
+        ...f,
+        icon: f.icon || (await getCachedFileIcon(f.path)),
+      }))
+    );
+  }
+  const next = merged;
+  saveConfig({ floatingBar: next });
+  positionFloatingBarWindow();
+  startEdgeHoverMonitor();
+  sendBarCommand({
+    cmd: 'config',
+    clickAnim: next.clickAnim || 'fireworks',
+    clockStyle: next.clockStyle || 'modern-digital',
+    accentColor: next.accentColor || '#38bdf8',
+  });
+
+  if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+    floatingBarWindow.webContents.send('floating-bar-config', next);
+    if (next.enabled && next.alwaysVisible) {
+      showFloatingBarWindow();
+    } else if (!next.enabled) {
+      floatingBarWindow.hide();
+    }
+  }
+  return { config: next };
+});
+
+ipcMain.on('floating-bar-open-start', () => {
+  hideFloatingBarIfAuto();
+  if (process.platform === 'darwin') {
+    execFile('/usr/bin/open', ['-a', 'Launchpad'], () => {});
+  }
+});
+
+ipcMain.on('floating-bar-launch-app', (event, appPath) => {
+  hideFloatingBarIfAuto();
+  if (appPath) shell.openPath(appPath);
+});
+
+ipcMain.on('floating-bar-focus-window', (event, appNameOrHwnd) => {
+  hideFloatingBarIfAuto();
+  if (!appNameOrHwnd) return;
+  if (process.platform === 'darwin') {
+    execFile('/usr/bin/open', ['-a', String(appNameOrHwnd)], () => {});
+  }
+});
+
+ipcMain.on('floating-bar-toggle-tendedero', () => {
+  sendBarCommand({ cmd: 'touchbar-present' });
+});
+
+ipcMain.on('floating-bar-open-popover', (event, tab) => {
+  togglePopover({ tab: tab || 'cpu' });
+});
+
+ipcMain.on('floating-bar-open-main', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  } else {
+    createWindow(true);
+  }
+});
+
+// ─── Floating Bar Tooltip Window ──────────────────────────────────────────────
+function createTooltipWindow() {
+  if (tooltipWindow && !tooltipWindow.isDestroyed()) return tooltipWindow;
+  tooltipWindow = new BrowserWindow({
+    width: 320,
+    height: 36,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    focusable: false,
+    alwaysOnTop: true,
+    show: false,
+    hasShadow: false,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+    },
+  });
+  tooltipWindow.setIgnoreMouseEvents(true);
+  tooltipWindow.setAlwaysOnTop(true, 'screen-saver');
+  tooltipWindow.on('closed', () => { tooltipWindow = null; });
+  return tooltipWindow;
+}
+
+ipcMain.on('bar-show-tooltip', (event, { text, screenX, screenY } = {}) => {
+  if (!text) return;
+  const win = createTooltipWindow();
+  const wa = screen.getPrimaryDisplay().workArea;
+  const [w, h] = win.getSize();
+  const x = Math.max(wa.x + 6, Math.min(Math.round((screenX || wa.x + wa.width / 2) - w / 2), wa.x + wa.width - w - 6));
+  const pos = (loadConfig().floatingBar || {}).position || 'top';
+  const y = pos === 'bottom'
+    ? Math.max(wa.y + 6, Math.round((screenY || wa.y + wa.height - 84) - h - 6))
+    : Math.min(wa.y + wa.height - h - 6, Math.round((screenY || wa.y + 84) + 6));
+  win.setPosition(x, y, false);
+  win.loadFile(path.join(__dirname, 'tooltip.html'), { query: { text: String(text) } });
+  if (!win.isVisible()) win.showInactive();
+});
+
+ipcMain.on('bar-hide-tooltip', () => {
+  if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
+    tooltipWindow.hide();
+  }
+});
+
+ipcMain.handle('trim-chrome-ram', async () => {
+  try {
+    if (process.platform === 'darwin') {
+      execFile('/usr/bin/memory_pressure', ['-S', '-l', 'warn', '-s', '2'], { timeout: 4000 }, () => {});
+    }
+    await session.defaultSession.clearCache();
+  } catch {}
+  return { ok: true };
+});
+
+// ─── 10-Day Weather Popover ───────────────────────────────────────────────────
+function createWeatherWindow() {
+  if (weatherWindow && !weatherWindow.isDestroyed()) return weatherWindow;
+
+  weatherWindow = new BrowserWindow({
+    width: 360,
+    height: 480,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: false,
+    },
+  });
+
+  weatherWindow.setAlwaysOnTop(true, 'pop-up-menu');
+  loadAppPage(weatherWindow, '/weather');
+
+  weatherWindow.on('blur', () => {
+    if (weatherWindow && !weatherWindow.isDestroyed() && weatherWindow.isVisible()) {
+      weatherWindow.hide();
+    }
+  });
+  weatherWindow.on('closed', () => {
+    weatherWindow = null;
+  });
+  return weatherWindow;
+}
+
+ipcMain.handle('weather-get', async (event, force = false) => {
+  const data = await weatherService.getWeather(Boolean(force));
+  if (data && floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+    floatingBarWindow.webContents.send('weather-update', data);
+  }
+  if (data?.current) {
+    sendBarCommand({
+      cmd: 'weather',
+      emoji: data.current.emoji || '',
+      temp: typeof data.current.temp === 'number' ? Math.round(data.current.temp) : null,
+    });
+  }
+  return data;
+});
+
+async function openWeatherPopover() {
+  const win = createWeatherWindow();
+  if (win.isVisible()) {
+    win.hide();
+    return;
+  }
+  const wa = screen.getPrimaryDisplay().workArea;
+  const [w, h] = win.getSize();
+  const pos = (loadConfig().floatingBar || {}).position || 'top';
+  let x = Math.max(wa.x + 8, wa.x + wa.width - w - 16);
+  let y = wa.y + 92;
+  if (pos === 'bottom') y = Math.max(wa.y + 8, wa.y + wa.height - h - 92);
+  else if (pos === 'left') { x = wa.x + 100; y = Math.round(wa.y + (wa.height - h) / 2); }
+  else if (pos === 'right') { x = Math.max(wa.x + 8, wa.x + wa.width - w - 100); y = Math.round(wa.y + (wa.height - h) / 2); }
+
+  win.setPosition(x, y, false);
+  const data = await weatherService.getWeather(false);
+  if (data) {
+    win.webContents.send('weather-update', data);
+    if (data.current) {
+      sendBarCommand({
+        cmd: 'weather',
+        emoji: data.current.emoji || '',
+        temp: typeof data.current.temp === 'number' ? Math.round(data.current.temp) : null,
+      });
+    }
+  }
+  win.show();
+  win.focus();
+}
+
+ipcMain.on('weather-open-popover', () => {
+  openWeatherPopover();
+});
+
+ipcMain.on('weather-hide-popover', () => {
+  if (weatherWindow && !weatherWindow.isDestroyed()) {
+    weatherWindow.hide();
+  }
+});
+
+// ─── Ping Monitor IPCs ────────────────────────────────────────────────────────
+ipcMain.handle('ping-get-state', () => pingMonitor.getState());
+ipcMain.handle('ping-start', (event, target) => pingMonitor.start(target));
+ipcMain.handle('ping-stop', () => pingMonitor.stop(true));
+
+// ─── Reminders & Countdown ────────────────────────────────────────────────────
+let reminderLoopTimer = null;
+let countdownTimer = null;
+let countdownState = {
+  running: false,
+  remainingMs: 5 * 60 * 1000,
+  totalMs: 5 * 60 * 1000,
+  endAt: null,
+};
+
+function emitReminders(list) {
+  if (weatherWindow && !weatherWindow.isDestroyed()) {
+    weatherWindow.webContents.send('reminders-update', list);
+  }
+}
+
+function getCountdownSnapshot() {
+  if (countdownState.running && countdownState.endAt) {
+    const rem = Math.max(0, countdownState.endAt - Date.now());
+    return { ...countdownState, remainingMs: rem };
+  }
+  return { ...countdownState };
+}
+
+function emitCountdown() {
+  if (weatherWindow && !weatherWindow.isDestroyed()) {
+    weatherWindow.webContents.send('countdown-update', getCountdownSnapshot());
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function showReminderWindow(reminder) {
+  try {
+    const timeText = escapeHtml(reminder?.time || '');
+    const bodyText = escapeHtml(reminder?.text || 'Recordatorio de MOUSE FIX');
+    const win = new BrowserWindow({
+      width: 420,
+      height: 220,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      center: true,
+      show: false,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+      },
+    });
+
+    const html = `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+    overflow: hidden;
+  }
+  .card {
+    width: 100%; height: 100%;
+    background: rgba(18, 22, 31, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    padding: 22px 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    color: #f3f6fc;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    -webkit-app-region: drag;
+  }
+  .header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .badge { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #93c5fd; }
+  .time { font-size: 13px; font-weight: 600; color: #cbd5e1; background: rgba(255,255,255,0.08); padding: 4px 10px; border-radius: 999px; }
+  .body { font-size: 18px; font-weight: 600; line-height: 1.4; color: #ffffff; word-break: break-word; margin: 12px 0; }
+  .footer { display: flex; justify-content: flex-end; -webkit-app-region: no-drag; }
+  button { background: #3b82f6; color: #ffffff; border: none; border-radius: 10px; padding: 9px 20px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  button:hover { background: #2563eb; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div class="badge">⏰ Recordatorio</div>
+      <div class="time">${timeText}</div>
+    </div>
+    <div class="body">${bodyText}</div>
+    <div class="footer">
+      <button id="okBtn" autofocus>Aceptar</button>
+    </div>
+  </div>
+  <script>
+    const closeWin = () => window.close();
+    document.getElementById('okBtn').addEventListener('click', closeWin);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === 'Escape') closeWin();
+    });
+  </script>
+</body>
+</html>`;
+
+    win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    win.once('ready-to-show', () => {
+      if (win.isDestroyed()) return;
+      win.setAlwaysOnTop(true, 'screen-saver');
+      win.show();
+      win.moveTop();
+      win.focus();
+    });
+  } catch {}
+}
+
+function startReminderLoop() {
+  if (reminderLoopTimer) clearInterval(reminderLoopTimer);
+  reminderLoopTimer = setInterval(() => {
+    const cfg = loadConfig();
+    const list = Array.isArray(cfg.reminders) ? cfg.reminders : [];
+    const now = new Date();
+    const today = getDateKey(now);
+    let changed = false;
+
+    const updated = list.map((r) => {
+      if (shouldTriggerReminder(r, now)) {
+        changed = true;
+        showReminderWindow(r);
+        try {
+          if (Notification.isSupported()) {
+            new Notification({
+              title: `⏰ Recordatorio (${r.time})`,
+              body: r.text || 'Recordatorio de MOUSE FIX',
+            }).show();
+          }
+        } catch {}
+        return { ...r, lastFiredDate: today };
+      }
+      return r;
+    });
+
+    if (changed) {
+      saveConfig({ reminders: updated });
+      emitReminders(updated);
+    }
+  }, 5000);
+}
+
+ipcMain.handle('reminders-get', () => loadConfig().reminders || []);
+
+ipcMain.handle('reminders-add', (event, { time, text } = {}) => {
+  const cleanText = String(text || '').trim();
+  if (!/^\d{2}:\d{2}$/.test(String(time || '')) || !cleanText) {
+    return { ok: false, reminders: loadConfig().reminders || [] };
+  }
+  const list = [...(loadConfig().reminders || [])];
+  list.push({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    time: String(time),
+    text: cleanText,
+    enabled: true,
+    lastFiredDate: '',
+  });
+  list.sort((a, b) => a.time.localeCompare(b.time));
+  saveConfig({ reminders: list });
+  emitReminders(list);
+  return { ok: true, reminders: list };
+});
+
+ipcMain.handle('reminders-toggle', (event, id) => {
+  const list = (loadConfig().reminders || []).map((r) =>
+    r.id === id ? { ...r, enabled: !r.enabled } : r
+  );
+  saveConfig({ reminders: list });
+  emitReminders(list);
+  return { ok: true, reminders: list };
+});
+
+ipcMain.handle('reminders-delete', (event, id) => {
+  const list = (loadConfig().reminders || []).filter((r) => r.id !== id);
+  saveConfig({ reminders: list });
+  emitReminders(list);
+  return { ok: true, reminders: list };
+});
+
+ipcMain.handle('countdown-get', () => getCountdownSnapshot());
+
+ipcMain.handle('countdown-start', (event, durationMs) => {
+  if (countdownTimer) clearInterval(countdownTimer);
+  const ms = typeof durationMs === 'number' && durationMs > 0 ? durationMs : countdownState.remainingMs;
+  if (ms <= 0) return getCountdownSnapshot();
+
+  countdownState = {
+    running: true,
+    remainingMs: ms,
+    totalMs: typeof durationMs === 'number' && durationMs > 0 ? durationMs : countdownState.totalMs,
+    endAt: Date.now() + ms,
+  };
+
+  countdownTimer = setInterval(() => {
+    const rem = Math.max(0, countdownState.endAt - Date.now());
+    if (rem <= 0) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+      countdownState = { ...countdownState, running: false, remainingMs: 0, endAt: null };
+      try {
+        if (Notification.isSupported()) {
+          new Notification({
+            title: '⏳ Cuenta Regresiva Finalizada',
+            body: 'El temporizador llegó a 00:00.',
+          }).show();
+        }
+      } catch {}
+    }
+    emitCountdown();
+  }, 250);
+
+  emitCountdown();
+  return getCountdownSnapshot();
+});
+
+ipcMain.handle('countdown-pause', () => {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  const snap = getCountdownSnapshot();
+  countdownState = { ...snap, running: false, endAt: null };
+  emitCountdown();
+  return countdownState;
+});
+
+ipcMain.handle('countdown-reset', () => {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  countdownState = {
+    running: false,
+    remainingMs: countdownState.totalMs || 5 * 60 * 1000,
+    totalMs: countdownState.totalMs || 5 * 60 * 1000,
+    endAt: null,
+  };
+  emitCountdown();
+  return countdownState;
+});

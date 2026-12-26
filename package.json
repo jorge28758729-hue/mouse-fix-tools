@@ -27,6 +27,7 @@
       "lib/**/*",
       "main.js",
       "preload.js",
+      "tooltip.html",
       "icon.icns",
       "public/**/*"
     ],

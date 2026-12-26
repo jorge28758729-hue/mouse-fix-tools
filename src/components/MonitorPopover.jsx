@@ -152,8 +152,115 @@ function NetworkSparkline({ history }) {
   );
 }
 
+function formatElapsed(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function PingPanel({ pingState, targetInput, setTargetInput, pingError, onStart, onStop }) {
+  const hist = pingState?.history || [];
+  const maxMs = Math.max(50, ...hist.map((h) => (h.ok && typeof h.ms === 'number' ? h.ms : 0)));
+
+  return (
+    <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-3 space-y-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-white/60 flex items-center gap-1.5">
+          <Activity size={12} className="text-emerald-400" />
+          Monitor de Ping
+        </span>
+        {pingState?.active && (
+          <span className="text-[10px] font-mono text-emerald-300 tabular-nums">
+            ⏱ {formatElapsed(pingState.elapsedSec)}
+          </span>
+        )}
+      </div>
+
+      <div className="flex gap-1.5">
+        <input
+          type="text"
+          value={targetInput}
+          onChange={(e) => setTargetInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !pingState?.active) onStart();
+          }}
+          disabled={Boolean(pingState?.active)}
+          placeholder="8.8.8.8 o google.com"
+          className="flex-1 bg-black/35 border border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono outline-none disabled:opacity-60"
+        />
+        {pingState?.active ? (
+          <button
+            onClick={onStop}
+            className="px-3 py-1.5 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/40 text-rose-200 text-[11px] font-bold cursor-pointer"
+          >
+            Detener
+          </button>
+        ) : (
+          <button
+            onClick={onStart}
+            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-[11px] font-bold cursor-pointer"
+          >
+            Iniciar
+          </button>
+        )}
+      </div>
+
+      {pingError && <div className="text-[10px] text-rose-400 font-semibold">{pingError}</div>}
+
+      {hist.length > 0 && (
+        <div className="h-14 w-full bg-black/30 border border-white/5 rounded-xl p-1.5 flex items-end gap-[2px]">
+          {hist.map((item, idx) => {
+            const pct = item.ok ? Math.max(10, Math.min(100, Math.round((item.ms / maxMs) * 100))) : 100;
+            const colorClass = !item.ok
+              ? 'bg-rose-500/80'
+              : item.ms > 120
+              ? 'bg-amber-400'
+              : 'bg-emerald-400';
+            return (
+              <div
+                key={`${item.ts}-${idx}`}
+                title={item.ok ? `${item.ms} ms` : 'Perdido (Timeout)'}
+                style={{ height: `${pct}%` }}
+                className={`flex-1 rounded-t-sm transition-all ${colorClass}`}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {(pingState?.sent > 0 || pingState?.active) && (
+        <div className="grid grid-cols-3 gap-1.5 text-[10px] tabular-nums">
+          <div className="bg-black/25 rounded-lg px-2 py-1">
+            <div className="text-white/40">Últ / Prom</div>
+            <div className="font-bold text-white">
+              {pingState.lastMs !== null ? `${pingState.lastMs}ms` : 'ERR'} / {pingState.avgMs !== null ? `${pingState.avgMs}ms` : '--'}
+            </div>
+          </div>
+          <div className="bg-black/25 rounded-lg px-2 py-1">
+            <div className="text-white/40">Mín / Máx / Jit</div>
+            <div className="font-bold text-cyan-300">
+              {pingState.minMs ?? '--'}/{pingState.maxMs ?? '--'}/{pingState.jitterMs ?? 0}ms
+            </div>
+          </div>
+          <div className="bg-black/25 rounded-lg px-2 py-1">
+            <div className="text-white/40">Env / Perd</div>
+            <div className={`font-bold ${pingState.lost > 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+              {pingState.sent} / {pingState.lost} ({pingState.lossPct}%)
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const MonitorPopover = () => {
   const [tab, setTab] = useState('cpu');
+  const [pingState, setPingState] = useState(null);
+  const [pingTarget, setPingTarget] = useState('8.8.8.8');
+  const [pingError, setPingError] = useState('');
   const [metrics, setMetrics] = useState({
     downBps: 0,
     upBps: 0,
@@ -220,9 +327,20 @@ const MonitorPopover = () => {
       }
     });
 
+    window.electronAPI.getPingState?.().then((p) => {
+      if (p) {
+        setPingState(p);
+        if (p.target) setPingTarget(p.target);
+      }
+    });
+    const offPing = window.electronAPI.onPingUpdate?.((p) => {
+      if (p) setPingState(p);
+    });
+
     return () => {
       offMetrics();
       offTab();
+      offPing?.();
     };
   }, []);
 
@@ -408,6 +526,23 @@ const MonitorPopover = () => {
 
             <NetworkSparkline history={history} />
 
+            <PingPanel
+              pingState={pingState}
+              targetInput={pingTarget}
+              setTargetInput={setPingTarget}
+              pingError={pingError}
+              onStart={async () => {
+                setPingError('');
+                const res = await window.electronAPI?.startPing?.(pingTarget);
+                if (res && !res.ok) setPingError(res.error || 'Error al iniciar ping.');
+                else if (res?.state) setPingState(res.state);
+              }}
+              onStop={async () => {
+                const res = await window.electronAPI?.stopPing?.();
+                if (res?.state) setPingState(res.state);
+              }}
+            />
+
             <div className="mt-auto bg-white/[0.03] border border-white/10 rounded-xl px-3 py-2 flex items-center justify-between text-[11px]">
               <span className="text-white/50">Interfaz activa</span>
               <span className="font-mono font-bold text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded-md">
@@ -481,20 +616,17 @@ const MonitorPopover = () => {
               </span>
             </div>
 
-            {/* Disk Usage Card (Clickable -> Mac Sai) */}
-            <button
-              onClick={() => window.electronAPI?.openMacSai?.()}
-              className="mt-auto w-full text-left bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-cyan-400/35 rounded-2xl p-3 space-y-2 transition-all group cursor-pointer"
-              title="Tocar para abrir Mac Sai"
+            {/* Disk Usage Card */}
+            <div
+              className="mt-auto w-full text-left bg-white/[0.04] border border-white/10 rounded-2xl p-3 space-y-2"
             >
               <div className="flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-1.5 font-bold text-white/80">
                   <HardDrive size={13} className="text-cyan-400" />
-                  Disco Mac
+                  Disco Local (C:)
                 </span>
                 <span className="flex items-center gap-1.5 tabular-nums font-bold text-cyan-300">
                   {Math.round(metrics.diskPct || 0)}%
-                  <ExternalLink size={11} className="text-white/35 group-hover:text-cyan-300 transition-colors" />
                 </span>
               </div>
 
@@ -515,11 +647,11 @@ const MonitorPopover = () => {
                 <span>
                   {formatDiskSpace(metrics.diskUsedBytes)} / {formatDiskSpace(metrics.diskTotalBytes)} usados
                 </span>
-                <span className="text-cyan-300/75 group-hover:text-cyan-300 font-semibold">
-                  {formatDiskSpace(metrics.diskFreeBytes)} libres · Mac Sai
+                <span className="text-cyan-300/75 font-semibold">
+                  {formatDiskSpace(metrics.diskFreeBytes)} libres
                 </span>
               </div>
-            </button>
+            </div>
           </div>
         ) : (
           <div className="relative z-10 flex-1 flex flex-col min-h-0 p-3.5 gap-2.5">
@@ -529,11 +661,25 @@ const MonitorPopover = () => {
                 <span className="font-bold text-white/70">
                   {tab === 'cpu' ? 'Uso total de CPU' : 'Memoria utilizada'}
                 </span>
-                <span className={`font-black tabular-nums ${tab === 'cpu' ? cpuTheme.text : ramTheme.text}`}>
+                <div className="flex items-center gap-2">
+                  {tab === 'ram' && (
+                    <button
+                      onClick={async () => {
+                        await window.electronAPI?.trimChromeRam?.();
+                        setFeedback({ type: 'ok', message: 'Memoria inactiva de Chrome movida a memoria virtual.' });
+                        setTimeout(() => loadProcesses('ram'), 400);
+                      }}
+                      className="px-2 py-0.5 rounded-lg bg-purple-500/25 hover:bg-purple-500/40 border border-purple-400/40 text-purple-200 text-[10px] font-bold cursor-pointer"
+                    >
+                      Liberar RAM Chrome
+                    </button>
+                  )}
+                  <span className={`font-black tabular-nums ${tab === 'cpu' ? cpuTheme.text : ramTheme.text}`}>
                   {tab === 'cpu'
                     ? `${(metrics.cpuPct || 0).toFixed(1)}%`
                     : `${formatMemory(metrics.ramUsedBytes)} / ${formatMemory(metrics.ramTotalBytes)}`}
-                </span>
+                  </span>
+                </div>
               </div>
               <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
                 <div
