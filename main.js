@@ -8,6 +8,7 @@ const { createWeatherService } = require('./lib/weather-service');
 const { createPingManager } = require('./lib/ping-monitor');
 const { createRemoteServer } = require('./lib/remote-server');
 const { createMacActions } = require('./lib/mac-actions');
+const { createZabbixService } = require('./lib/zabbix-service');
 const { getDateKey, shouldTriggerReminder } = require('./lib/clock-tools');
 const {
   isValidVideoFile,
@@ -69,6 +70,16 @@ const pingMonitor = createPingManager({
 });
 const macActions = createMacActions();
 let remoteServer = null;
+const zabbixService = createZabbixService({
+  onUpdate: (zState) => {
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('zabbix-update', zState);
+    }
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+      floatingBarWindow.webContents.send('zabbix-update', zState);
+    }
+  },
+});
 
 const MAX_ICON_CACHE = 60;
 
@@ -1056,6 +1067,7 @@ app.whenReady().then(() => {
   startReminderLoop();
   applyWallpaperFromConfig();
   initRemoteServer();
+  initZabbixService();
   createTray();
 });
 
@@ -1073,6 +1085,7 @@ app.on('before-quit', () => {
   if (remoteServer) {
     remoteServer.stop().catch(() => {});
   }
+  zabbixService.stopPolling();
   if (reminderLoopTimer) {
     clearInterval(reminderLoopTimer);
     reminderLoopTimer = null;
@@ -2373,7 +2386,7 @@ function getRemoteDeckState() {
     reminders: cfg.reminders || [],
     countdown: getCountdownSnapshot(),
     dockApps: favs,
-    zabbix: null,
+    zabbix: zabbixService.getState(),
     virtualDisplay: { active: false },
   };
 }
@@ -2405,6 +2418,9 @@ async function handleRemoteAction(action, payload = {}) {
       return toggleReminderItem(payload?.id);
     case 'reminder-add':
       return addReminderItem(payload?.time, payload?.text);
+    case 'zabbix-refresh':
+      await zabbixService.refresh();
+      return { ok: true, zabbix: zabbixService.getState() };
     default:
       return macActions.executeAction(action, payload);
   }
@@ -2460,6 +2476,76 @@ ipcMain.handle('remote-regenerate-pin', () => {
   const srv = ensureRemoteServer();
   srv.regeneratePin();
   return srv.getStatus();
+});
+
+// ─── Zabbix Integration ───────────────────────────────────────────────────────
+function initZabbixService() {
+  const cfg = loadConfig();
+  const z = cfg.zabbix || {};
+  zabbixService.configure(z);
+  if (z.enabled && z.url && z.username) {
+    zabbixService.startPolling();
+  }
+}
+
+ipcMain.handle('zabbix-get-state', () => zabbixService.getState());
+
+ipcMain.handle('zabbix-get-config', () => {
+  const z = loadConfig().zabbix || {};
+  return {
+    enabled: Boolean(z.enabled),
+    url: z.url || '',
+    username: z.username || '',
+    hasPassword: Boolean(z.password),
+    pollIntervalSec: z.pollIntervalSec || 30,
+    allowInsecureTls: Boolean(z.allowInsecureTls),
+  };
+});
+
+ipcMain.handle('zabbix-save-config', async (event, nextZ = {}) => {
+  const cfg = loadConfig();
+  const prevZ = cfg.zabbix || {};
+  const merged = {
+    enabled: Boolean(nextZ.enabled),
+    url: String(nextZ.url || '').trim(),
+    username: String(nextZ.username || '').trim(),
+    password:
+      typeof nextZ.password === 'string' && nextZ.password.length > 0
+        ? nextZ.password
+        : prevZ.password || '',
+    pollIntervalSec: Number(nextZ.pollIntervalSec) || 30,
+    allowInsecureTls: Boolean(nextZ.allowInsecureTls),
+  };
+  saveConfig({ zabbix: merged });
+  zabbixService.configure(merged);
+  if (merged.enabled && merged.url && merged.username) {
+    await zabbixService.refresh();
+    zabbixService.startPolling();
+  } else {
+    zabbixService.stopPolling();
+  }
+  return zabbixService.getState();
+});
+
+ipcMain.handle('zabbix-test-connection', async (event, testCfg = {}) => {
+  const prevZ = loadConfig().zabbix || {};
+  return zabbixService.testConnection({
+    url: String(testCfg.url || prevZ.url || '').trim(),
+    username: String(testCfg.username || prevZ.username || '').trim(),
+    password:
+      typeof testCfg.password === 'string' && testCfg.password.length > 0
+        ? testCfg.password
+        : prevZ.password || '',
+    allowInsecureTls:
+      typeof testCfg.allowInsecureTls === 'boolean'
+        ? testCfg.allowInsecureTls
+        : Boolean(prevZ.allowInsecureTls),
+  });
+});
+
+ipcMain.handle('zabbix-refresh', async () => {
+  await zabbixService.refresh();
+  return zabbixService.getState();
 });
 
 ipcMain.handle('countdown-reset', () => {
@@ -2580,7 +2666,7 @@ function getRemoteDeckState() {
     reminders: cfg.reminders || [],
     countdown: getCountdownSnapshot(),
     dockApps: favs,
-    zabbix: null,
+    zabbix: zabbixService.getState(),
     virtualDisplay: { active: false },
   };
 }
@@ -2612,6 +2698,9 @@ async function handleRemoteAction(action, payload = {}) {
       return toggleReminderItem(payload?.id);
     case 'reminder-add':
       return addReminderItem(payload?.time, payload?.text);
+    case 'zabbix-refresh':
+      await zabbixService.refresh();
+      return { ok: true, zabbix: zabbixService.getState() };
     default:
       return macActions.executeAction(action, payload);
   }
@@ -2667,4 +2756,74 @@ ipcMain.handle('remote-regenerate-pin', () => {
   const srv = ensureRemoteServer();
   srv.regeneratePin();
   return srv.getStatus();
+});
+
+// ─── Zabbix Integration ───────────────────────────────────────────────────────
+function initZabbixService() {
+  const cfg = loadConfig();
+  const z = cfg.zabbix || {};
+  zabbixService.configure(z);
+  if (z.enabled && z.url && z.username) {
+    zabbixService.startPolling();
+  }
+}
+
+ipcMain.handle('zabbix-get-state', () => zabbixService.getState());
+
+ipcMain.handle('zabbix-get-config', () => {
+  const z = loadConfig().zabbix || {};
+  return {
+    enabled: Boolean(z.enabled),
+    url: z.url || '',
+    username: z.username || '',
+    hasPassword: Boolean(z.password),
+    pollIntervalSec: z.pollIntervalSec || 30,
+    allowInsecureTls: Boolean(z.allowInsecureTls),
+  };
+});
+
+ipcMain.handle('zabbix-save-config', async (event, nextZ = {}) => {
+  const cfg = loadConfig();
+  const prevZ = cfg.zabbix || {};
+  const merged = {
+    enabled: Boolean(nextZ.enabled),
+    url: String(nextZ.url || '').trim(),
+    username: String(nextZ.username || '').trim(),
+    password:
+      typeof nextZ.password === 'string' && nextZ.password.length > 0
+        ? nextZ.password
+        : prevZ.password || '',
+    pollIntervalSec: Number(nextZ.pollIntervalSec) || 30,
+    allowInsecureTls: Boolean(nextZ.allowInsecureTls),
+  };
+  saveConfig({ zabbix: merged });
+  zabbixService.configure(merged);
+  if (merged.enabled && merged.url && merged.username) {
+    await zabbixService.refresh();
+    zabbixService.startPolling();
+  } else {
+    zabbixService.stopPolling();
+  }
+  return zabbixService.getState();
+});
+
+ipcMain.handle('zabbix-test-connection', async (event, testCfg = {}) => {
+  const prevZ = loadConfig().zabbix || {};
+  return zabbixService.testConnection({
+    url: String(testCfg.url || prevZ.url || '').trim(),
+    username: String(testCfg.username || prevZ.username || '').trim(),
+    password:
+      typeof testCfg.password === 'string' && testCfg.password.length > 0
+        ? testCfg.password
+        : prevZ.password || '',
+    allowInsecureTls:
+      typeof testCfg.allowInsecureTls === 'boolean'
+        ? testCfg.allowInsecureTls
+        : Boolean(prevZ.allowInsecureTls),
+  });
+});
+
+ipcMain.handle('zabbix-refresh', async () => {
+  await zabbixService.refresh();
+  return zabbixService.getState();
 });

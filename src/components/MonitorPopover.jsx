@@ -461,6 +461,8 @@ const MonitorPopover = () => {
   const [pingState, setPingState] = useState(null);
   const [pingTarget, setPingTarget] = useState('8.8.8.8');
   const [pingError, setPingError] = useState('');
+  const [zabbixState, setZabbixState] = useState(null);
+  const [zabbixRefreshing, setZabbixRefreshing] = useState(false);
   const [metrics, setMetrics] = useState({
     downBps: 0,
     upBps: 0,
@@ -536,11 +538,18 @@ const MonitorPopover = () => {
     const offPing = window.electronAPI.onPingUpdate?.((p) => {
       if (p) setPingState(p);
     });
+    window.electronAPI.getZabbixState?.().then((z) => {
+      if (z) setZabbixState(z);
+    });
+    const offZabbix = window.electronAPI.onZabbixUpdate?.((z) => {
+      if (z) setZabbixState(z);
+    });
 
     return () => {
       offMetrics();
       offTab();
       offPing?.();
+      offZabbix?.();
     };
   }, []);
 
@@ -622,7 +631,7 @@ const MonitorPopover = () => {
 
         {/* Header + Segmented Tabs */}
         <div className="relative z-10 px-3 pt-3 pb-2.5 border-b border-white/10 flex items-center gap-1.5">
-          <div className="flex-1 grid grid-cols-4 gap-1 p-1 bg-white/[0.04] border border-white/10 rounded-xl">
+          <div className="flex-1 grid grid-cols-5 gap-1 p-1 bg-white/[0.04] border border-white/10 rounded-xl">
             <button
               onClick={() => setTab('cpu')}
               className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
@@ -686,6 +695,23 @@ const MonitorPopover = () => {
               <span className={`tabular-nums text-[9.5px] ${tab === 'battery' ? batTheme.text : ''}`}>
                 {metrics.batteryPct ?? 100}%
               </span>
+            </button>
+
+            <button
+              onClick={() => setTab('zabbix')}
+              className={`relative flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
+                tab === 'zabbix'
+                  ? 'bg-white/12 text-white shadow-sm'
+                  : zabbixState?.hasAlert
+                  ? 'text-rose-300 hover:text-rose-200'
+                  : 'text-white/50 hover:text-white/80'
+              }`}
+            >
+              <AlertTriangle size={12} className={zabbixState?.hasAlert ? 'text-rose-400 animate-pulse' : tab === 'zabbix' ? 'text-emerald-400' : ''} />
+              <span>ZBX</span>
+              {zabbixState?.hasAlert && (
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+              )}
             </button>
           </div>
 
@@ -869,6 +895,90 @@ const MonitorPopover = () => {
                 </span>
               </div>
             </div>
+          </div>
+        ) : tab === 'zabbix' ? (
+          <div className="relative z-10 flex-1 p-3.5 flex flex-col gap-3 overflow-y-auto custom-scrollbar">
+            <div className={`border rounded-2xl p-3.5 flex items-center justify-between ${
+              zabbixState?.hasAlert
+                ? 'bg-rose-500/15 border-rose-500/50'
+                : zabbixState?.lastError
+                ? 'bg-amber-500/12 border-amber-400/35'
+                : 'bg-white/[0.04] border-white/10'
+            }`}>
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                  Monitoreo Zabbix
+                </div>
+                <div className={`text-sm font-black mt-0.5 ${
+                  zabbixState?.hasAlert
+                    ? 'text-rose-200'
+                    : zabbixState?.connected
+                    ? 'text-emerald-300'
+                    : 'text-white/70'
+                }`}>
+                  {!zabbixState?.configured
+                    ? 'Sin configurar'
+                    : !zabbixState?.enabled
+                    ? 'Desactivado'
+                    : zabbixState.hasAlert
+                    ? `${zabbixState.totalProblems} Alarma(s) activa(s)`
+                    : zabbixState.lastError
+                    ? 'Error de conexión'
+                    : 'Todo operativo (0 alarmas)'}
+                </div>
+                {zabbixState?.lastError && (
+                  <div className="text-[10px] text-amber-200/80 mt-0.5">{zabbixState.lastError}</div>
+                )}
+              </div>
+              <button
+                onClick={async () => {
+                  setZabbixRefreshing(true);
+                  try {
+                    const next = await window.electronAPI?.refreshZabbix?.();
+                    if (next) setZabbixState(next);
+                  } finally {
+                    setZabbixRefreshing(false);
+                  }
+                }}
+                disabled={zabbixRefreshing}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white/80 cursor-pointer disabled:opacity-50"
+                title="Actualizar Zabbix"
+              >
+                <RefreshCw size={14} className={zabbixRefreshing ? 'animate-spin' : ''} />
+              </button>
+            </div>
+
+            {!zabbixState?.configured && (
+              <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 text-[11px] text-white/60 leading-relaxed">
+                Configurá la URL/IP, usuario y contraseña de Zabbix desde <strong className="text-white">Ajustes → Barra Flotante → Integración Zabbix</strong>.
+              </div>
+            )}
+
+            {zabbixState?.problems?.length > 0 && (
+              <div className="space-y-1.5">
+                {zabbixState.problems.map((p) => {
+                  const sevColor =
+                    p.severity >= 4
+                      ? 'bg-rose-500/20 border-rose-500/60 text-rose-100'
+                      : p.severity === 3
+                      ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
+                      : p.severity === 2
+                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-100'
+                      : 'bg-sky-500/15 border-sky-400/30 text-sky-100';
+                  return (
+                    <div key={p.eventid} className={`border rounded-xl p-2.5 space-y-1 ${sevColor}`}>
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-black/30">
+                          {p.severityLabel}
+                        </span>
+                        <span className="font-mono text-white/75 truncate">{p.host || 'Host'}</span>
+                      </div>
+                      <div className="text-[11px] font-semibold leading-snug">{p.name}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ) : (
           <div className="relative z-10 flex-1 flex flex-col min-h-0 p-3.5 gap-2.5">
