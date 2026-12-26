@@ -2,28 +2,28 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
-  <title>MOUSE FIX · Web Deck</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>MOUSE FIX · Liquid Deck</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
   <!-- LOGIN VIEW -->
   <div id="login-view" class="view">
     <div class="login-wrap">
-      <div class="login-card">
+      <div class="glass-card login-card">
         <div class="brand-badge">MOUSE FIX</div>
-        <h1 class="login-title">Web Deck</h1>
-        <p class="login-subtitle">Ingresa el PIN mostrado en tu Mac</p>
+        <h1 class="login-title">Liquid Deck</h1>
+        <p class="login-subtitle">Ingresá el PIN mostrado en tu Mac</p>
 
-        <div id="pin-dots" class="pin-dots">
-          <span class="pin-dot"></span>
-          <span class="pin-dot"></span>
-          <span class="pin-dot"></span>
-          <span class="pin-dot"></span>
-        </div>
-
+        <div id="pin-dots" class="pin-dots">· · · ·</div>
         <div id="login-error" class="login-error"></div>
 
         <div id="keypad" class="keypad">
@@ -46,78 +46,65 @@
 
   <!-- MAIN DECK VIEW -->
   <div id="deck-view" class="view hidden">
-    <!-- TOP BAR -->
-    <div class="topbar">
+    <!-- Dynamic Island / Glass Top Bar -->
+    <header class="glass-pill topbar">
       <div class="topbar-left">
-        <span class="brand-pill">MOUSE FIX</span>
+        <span class="topbar-brand">MOUSE FIX</span>
         <span id="topbar-clock" class="topbar-clock">--:--</span>
+        <span id="topbar-weather" class="weather-pill hidden"></span>
         <span id="topbar-alert" class="alert-pill hidden">ALERTA</span>
       </div>
+
+      <nav id="tab-nav" class="tabs-bar">
+        <button type="button" class="tab-btn active" data-tab="inicio">Inicio</button>
+        <button type="button" class="tab-btn" data-tab="controles">Controles</button>
+        <button type="button" class="tab-btn" data-tab="productividad">Tiempo</button>
+        <button type="button" class="tab-btn" data-tab="monitores">Monitores</button>
+      </nav>
+
       <div class="topbar-right">
-        <button type="button" id="btn-keep-awake" class="top-btn" title="Mantener pantalla encendida">Awake: OFF</button>
+        <button type="button" id="btn-keep-awake" class="top-btn" title="Mantener pantalla encendida">Awake</button>
         <button type="button" id="btn-logout" class="top-btn top-btn-danger">Salir</button>
       </div>
-    </div>
-
-    <!-- TAB NAVIGATION -->
-    <div id="tab-nav" class="tab-nav">
-      <button type="button" class="tab-btn active" data-tab="inicio">Inicio</button>
-      <button type="button" class="tab-btn" data-tab="controles">Controles</button>
-      <button type="button" class="tab-btn" data-tab="productividad">Productividad</button>
-      <button type="button" class="tab-btn" data-tab="monitores">Monitores</button>
-    </div>
+    </header>
 
     <!-- TAB PANELS -->
-    <div class="deck-content">
-      <!-- TAB 1: INICIO -->
-      <div id="tab-inicio" class="tab-panel">
-        <!-- Clock + Weather -->
-        <div class="card hero-card">
-          <div class="hero-left">
-            <div id="hero-time" class="hero-time">--:--:--</div>
-            <div id="hero-date" class="hero-date">Cargando fecha...</div>
-          </div>
-          <div class="hero-right">
-            <div class="weather-main">
-              <span id="weather-emoji" class="weather-emoji">&#9728;&#65039;</span>
-              <span id="weather-temp" class="weather-temp">--&deg;</span>
+    <main class="deck-content">
+      <!-- TAB 1: INICIO (BENTO LANDSCAPE) -->
+      <section id="tab-inicio" class="tab-panel bento-inicio">
+        <!-- Col 1: Clock + Weather + System 2x2 -->
+        <div class="bento-col">
+          <div class="glass-card hero-card">
+            <div class="hero-left">
+              <div id="hero-time" class="hero-time">--:--:--</div>
+              <div id="hero-date" class="hero-date">Cargando...</div>
             </div>
-            <div id="weather-label" class="weather-label">Sin datos de clima</div>
+            <div class="hero-right">
+              <div class="weather-main">
+                <span id="weather-emoji" class="weather-emoji">&#9728;&#65039;</span>
+                <span id="weather-temp" class="weather-temp">--&deg;</span>
+              </div>
+              <div id="weather-label" class="weather-label">Cargando clima...</div>
+            </div>
           </div>
-        </div>
 
-        <!-- System Metrics 2x2 -->
-        <div class="grid-row">
-          <div class="grid-col-2">
-            <div class="card metric-card">
+          <div class="metrics-grid">
+            <div class="glass-card metric-card">
               <div class="metric-label">CPU</div>
               <div id="metric-cpu" class="metric-value text-cyan">0%</div>
-              <div class="progress-track">
-                <div id="bar-cpu" class="progress-fill bg-cyan" style="width: 0%;"></div>
-              </div>
+              <div class="progress-track"><div id="bar-cpu" class="progress-fill bg-cyan" style="width:0%"></div></div>
             </div>
-          </div>
-          <div class="grid-col-2">
-            <div class="card metric-card">
+            <div class="glass-card metric-card">
               <div class="metric-label">RAM</div>
               <div id="metric-ram" class="metric-value text-violet">0%</div>
-              <div class="progress-track">
-                <div id="bar-ram" class="progress-fill bg-violet" style="width: 0%;"></div>
-              </div>
+              <div class="progress-track"><div id="bar-ram" class="progress-fill bg-violet" style="width:0%"></div></div>
             </div>
-          </div>
-        </div>
-
-        <div class="grid-row">
-          <div class="grid-col-2">
-            <div class="card metric-card">
+            <div class="glass-card metric-card">
               <div class="metric-label">Bater&iacute;a</div>
               <div id="metric-battery" class="metric-value text-emerald">100%</div>
               <div id="metric-battery-sub" class="metric-sub">--</div>
             </div>
-          </div>
-          <div class="grid-col-2">
-            <div class="card metric-card">
+            <div class="glass-card metric-card">
               <div class="metric-label">Red</div>
               <div id="metric-net-down" class="metric-net text-cyan">&#8595; 0 B/s</div>
               <div id="metric-net-up" class="metric-net text-emerald">&#8593; 0 B/s</div>
@@ -125,10 +112,10 @@
           </div>
         </div>
 
-        <!-- Ping & Zabbix Summary Cards -->
-        <div class="grid-row">
-          <div class="grid-col-2">
-            <div id="summary-ping-card" class="card summary-card">
+        <!-- Col 2: Ping + Zabbix + Quick Macros -->
+        <div class="bento-col">
+          <div class="summary-grid">
+            <div id="summary-ping-card" class="glass-card summary-card">
               <div class="summary-header">
                 <span class="summary-title">Ping Monitor</span>
                 <span id="summary-ping-badge" class="status-dot dot-ok"></span>
@@ -136,9 +123,7 @@
               <div id="summary-ping-main" class="summary-main">Sin destinos</div>
               <div id="summary-ping-sub" class="summary-sub">0 activos</div>
             </div>
-          </div>
-          <div class="grid-col-2">
-            <div id="summary-zabbix-card" class="card summary-card">
+            <div id="summary-zabbix-card" class="glass-card summary-card">
               <div class="summary-header">
                 <span class="summary-title">Zabbix</span>
                 <span id="summary-zabbix-badge" class="status-dot dot-muted"></span>
@@ -147,27 +132,36 @@
               <div id="summary-zabbix-sub" class="summary-sub">Esperando datos</div>
             </div>
           </div>
-        </div>
-        <!-- Barra de Tareas en Inicio -->
-        <div class="card">
-          <div class="section-title">Barra de Tareas</div>
-          <div id="inicio-dock-list" class="dock-grid">
-            <div class="empty-state">Cargando aplicaciones...</div>
+
+          <div class="glass-card">
+            <div class="section-title">Acciones R&aacute;pidas</div>
+            <div class="btn-grid-3">
+              <button type="button" class="deck-btn deck-btn-cyan" data-action="optimize-chrome">Opt. Chrome</button>
+              <button type="button" class="deck-btn deck-btn-emerald" data-action="capture-tendedero">Captura</button>
+              <button type="button" class="deck-btn deck-btn-rose" data-action="lock-screen">Bloquear</button>
+            </div>
+            <div class="btn-grid-3 mt-8">
+              <button type="button" class="deck-btn" data-action="media-prev">&#9198; Ant</button>
+              <button type="button" class="deck-btn deck-btn-accent" data-action="media-play-pause">&#9199; Play</button>
+              <button type="button" class="deck-btn" data-action="media-next">&#9197; Sig</button>
+            </div>
           </div>
         </div>
 
-        <!-- Tendedero (Capturas de Texto e Imagen) -->
-        <div class="card">
-          <div class="section-title">Tendedero (Capturas)</div>
-          <div id="tendedero-list" class="tendedero-grid">
-            <div class="empty-state">Sin capturas recientes</div>
+        <!-- Col 3: Tendedero (Capturas de Texto e Imagen) -->
+        <div class="bento-col">
+          <div class="glass-card tendedero-panel">
+            <div class="section-title">Tendedero (Capturas)</div>
+            <div id="tendedero-list" class="tendedero-grid">
+              <div class="empty-state">Sin capturas recientes</div>
+            </div>
           </div>
         </div>
-      </div>
+      </section>
 
       <!-- TAB 2: CONTROLES -->
-      <div id="tab-controles" class="tab-panel hidden">
-        <div class="card">
+      <section id="tab-controles" class="tab-panel bento-2 hidden">
+        <div class="glass-card">
           <div class="section-title">Multimedia y Volumen</div>
           <div class="btn-grid-3">
             <button type="button" class="deck-btn" data-action="media-prev">&#9198; Anterior</button>
@@ -181,75 +175,65 @@
           </div>
         </div>
 
-        <div class="card">
-          <div class="section-title">Macros R&aacute;pidas</div>
+        <div class="glass-card">
+          <div class="section-title">Macros del Sistema</div>
           <div class="btn-grid-3">
             <button type="button" class="deck-btn deck-btn-cyan" data-action="optimize-chrome">Optimizar Chrome</button>
             <button type="button" class="deck-btn deck-btn-emerald" data-action="capture-tendedero">Captura Tendedero</button>
             <button type="button" class="deck-btn deck-btn-rose" data-action="lock-screen">Bloquear Mac</button>
           </div>
         </div>
-
-        <div class="card">
-          <div class="section-title">Barra de Tareas</div>
-          <div id="dock-apps-list" class="dock-grid">
-            <div class="empty-state">No hay aplicaciones fijadas</div>
-          </div>
-        </div>
-      </div>
+      </section>
 
       <!-- TAB 3: PRODUCTIVIDAD -->
-      <div id="tab-productividad" class="tab-panel hidden">
-        <div class="card">
-          <div class="section-title">Cron&oacute;metro / Cuenta Regresiva</div>
+      <section id="tab-productividad" class="tab-panel bento-2 hidden">
+        <div class="glass-card">
+          <div class="section-title">Cron&oacute;metro</div>
           <div id="countdown-display" class="countdown-display">05:00</div>
-          <div id="countdown-status" class="countdown-status">En pausa</div>
-
-          <div class="btn-grid-3 mt-8">
+          <div class="btn-grid-3">
             <button type="button" id="btn-cd-start" class="deck-btn deck-btn-emerald">Iniciar</button>
             <button type="button" id="btn-cd-pause" class="deck-btn deck-btn-amber">Pausar</button>
             <button type="button" id="btn-cd-reset" class="deck-btn">Reiniciar</button>
           </div>
-
-          <div class="preset-row mt-8">
-            <button type="button" class="preset-btn" data-minutes="5">5m</button>
-            <button type="button" class="preset-btn" data-minutes="15">15m</button>
-            <button type="button" class="preset-btn" data-minutes="25">25m</button>
+          <div class="btn-grid-3 mt-8">
+            <button type="button" class="deck-btn" data-cd-min="5">5 min</button>
+            <button type="button" class="deck-btn" data-cd-min="15">15 min</button>
+            <button type="button" class="deck-btn" data-cd-min="25">25 min</button>
           </div>
         </div>
 
-        <div class="card">
+        <div class="glass-card">
           <div class="section-title">Recordatorios</div>
-          <form id="reminder-form" class="reminder-form">
-            <input type="text" id="reminder-time" class="input-field input-time" placeholder="HH:MM" maxlength="5" value="09:00">
-            <input type="text" id="reminder-text" class="input-field input-text" placeholder="Nuevo recordatorio..." maxlength="120">
-            <button type="submit" class="deck-btn deck-btn-cyan btn-add-rem">+</button>
+          <form id="reminder-form" class="inline-form">
+            <input type="text" id="rem-time" class="text-input input-time" placeholder="14:30" maxlength="5">
+            <input type="text" id="rem-text" class="text-input input-text" placeholder="Nuevo recordatorio...">
+            <button type="submit" class="deck-btn deck-btn-cyan">Agregar</button>
           </form>
           <div id="reminders-list" class="reminders-list">
             <div class="empty-state">Sin recordatorios</div>
           </div>
         </div>
-      </div>
+      </section>
 
-      <!-- TAB 4: MONITORES -->
-      <div id="tab-monitores" class="tab-panel hidden">
-        <div class="card">
-          <div class="section-title">Ping Monitor</div>
+      <!-- TAB 4: MONITORES & PANTALLA -->
+      <section id="tab-monitores" class="tab-panel bento-3 hidden">
+        <div class="glass-card">
+          <div class="section-title">Monitores de Ping</div>
           <div id="ping-list" class="monitor-list">
             <div class="empty-state">Sin destinos configurados</div>
           </div>
         </div>
 
-        <div class="card">
+        <div class="glass-card">
           <div class="section-title">Alarmas Zabbix</div>
           <div id="zabbix-list" class="monitor-list">
             <div class="empty-state">Sin problemas activos</div>
           </div>
         </div>
 
-        <div class="card">
+        <div class="glass-card">
           <div class="section-title">Pantalla Extendida</div>
-          <p class="screen-desc">Extiende tu escritorio macOS o espeja la pantalla principal con control t&aacute;ctil.</p>
+          <p class="screen-desc">Extend&eacute; tu escritorio o espej&aacute; la pantalla principal con control t&aacute;ctil.</p>
           <div class="screen-controls">
             <select id="screen-mode" class="text-input screen-select">
               <option value="extend" selected>Escritorio Extendido (Monitor Virtual)</option>
@@ -265,14 +249,22 @@
           </div>
           <div id="virtual-screen-status" class="screen-status"></div>
           <div id="screen-preview-box" class="screen-preview-box hidden">
-            <img id="screen-preview-img" class="screen-preview-img" alt="Vista previa Escritorio Extendido">
+            <img id="screen-preview-img" class="screen-preview-img" alt="Vista previa Escritorio">
           </div>
         </div>
-      </div>
-    </div>
+      </section>
+    </main>
 
+    <!-- FLOATING LIQUID GLASS DOCK (BARRA DE TAREAS CON EFECTOS) -->
+    <footer class="dock-wrapper">
+      <div id="floating-dock" class="glass-pill floating-dock">
+        <div class="empty-state">Cargando barra...</div>
+      </div>
+    </footer>
+
+    <!-- FULLSCREEN OVERLAY -->
     <div id="screen-overlay" class="screen-overlay hidden">
-      <div id="screen-toolbar" class="screen-toolbar hidden">
+      <div id="screen-toolbar" class="glass-pill screen-toolbar hidden">
         <span class="screen-toolbar-title">Escritorio</span>
         <div class="screen-toolbar-actions">
           <button type="button" id="btn-screen-rclick" class="mini-btn">Clic Der.</button>
@@ -284,7 +276,7 @@
       </div>
     </div>
 
-    <div id="toast" class="toast hidden"></div>
+    <div id="toast" class="glass-pill toast hidden"></div>
   </div>
 
   <script src="app.js"></script>
