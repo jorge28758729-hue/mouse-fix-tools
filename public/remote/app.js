@@ -367,16 +367,84 @@
     });
   });
 
-  /* ---- Virtual Screen Button (Fase 3) ---- */
+  /* ---- Virtual Screen (Fase 3) ---- */
+  var screenOverlay = document.getElementById('screen-overlay');
+  var screenImg = document.getElementById('screen-stream');
+  var rightClickMode = false;
+
+  function openScreenOverlay() {
+    screenImg.src = '/api/screen/stream?t=' + (new Date().getTime());
+    screenOverlay.className = 'screen-overlay';
+  }
+
+  function closeScreenOverlay() {
+    screenOverlay.className = 'screen-overlay hidden';
+    screenImg.src = '';
+  }
+
+  function sendScreenInput(type, clientX, clientY) {
+    var rect = screenImg.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    var nx = (clientX - rect.left) / rect.width;
+    var ny = (clientY - rect.top) / rect.height;
+    if (nx < 0) nx = 0;
+    if (nx > 1) nx = 1;
+    if (ny < 0) ny = 0;
+    if (ny > 1) ny = 1;
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/screen/input', true);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.send(JSON.stringify({ type: type, x: nx, y: ny }));
+  }
+
   document.getElementById('btn-virtual-screen').addEventListener('click', function () {
-    var statusEl = document.getElementById('virtual-screen-status');
-    statusEl.innerHTML = 'Pantalla Extendida disponible en Fase 3.';
-    sendAction('virtual-screen-toggle', {});
+    var resSel = document.getElementById('screen-resolution');
+    var resolution = resSel ? resSel.value : '1024x600';
+    sendAction('virtual-screen-toggle', { resolution: resolution }, function () {
+      pollState();
+    });
+  });
+
+  document.getElementById('btn-open-screen-view').addEventListener('click', function () {
+    openScreenOverlay();
+  });
+
+  document.getElementById('btn-screen-close').addEventListener('click', function () {
+    closeScreenOverlay();
+  });
+
+  document.getElementById('btn-screen-rclick').addEventListener('click', function () {
+    rightClickMode = !rightClickMode;
+    showToast(rightClickMode ? 'Próximo toque: Clic derecho' : 'Modo clic normal');
+  });
+
+  screenImg.addEventListener('click', function (e) {
+    var type = rightClickMode ? 'rightClick' : 'click';
+    rightClickMode = false;
+    sendScreenInput(type, e.clientX, e.clientY);
   });
 
   /* ---- Render State ---- */
   function renderState(state) {
     currentState = state || {};
+    var vdisp = state.virtualDisplay || {};
+    var btnVirtual = document.getElementById('btn-virtual-screen');
+    var btnOpenScreen = document.getElementById('btn-open-screen-view');
+    var vStatus = document.getElementById('virtual-screen-status');
+    if (btnVirtual && btnOpenScreen && vStatus) {
+      if (vdisp.active) {
+        btnVirtual.innerHTML = 'Detener Escritorio Extendido';
+        btnVirtual.className = 'deck-btn deck-btn-rose full-btn';
+        btnOpenScreen.className = 'deck-btn deck-btn-emerald full-btn';
+        vStatus.innerHTML = 'Activo (' + (vdisp.resolution || '1024x600') + ')';
+      } else {
+        btnVirtual.innerHTML = 'Activar Escritorio Extendido';
+        btnVirtual.className = 'deck-btn deck-btn-cyan full-btn';
+        btnOpenScreen.className = 'deck-btn deck-btn-emerald full-btn hidden';
+        vStatus.innerHTML = 'Inactivo';
+      }
+    }
     var metrics = state.metrics || state.system || {};
     var weather = state.weather || {};
     var ping = state.ping || {};

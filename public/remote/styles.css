@@ -804,3 +804,76 @@ html, body {
   border-radius: 10px;
   z-index: 999;
 }
+
+.screen-select {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.screen-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: #000000;
+  z-index: 200;
+}
+
+.screen-overlay.hidden {
+  display: none;
+}
+
+.screen-toolbar {
+  height: 40px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  padding: 6px 10px;
+  overflow: hidden;
+}
+
+.screen-toolbar-title {
+  float: left;
+  font-size: 12px;
+  font-weight: bold;
+  color: #22d3ee;
+  line-height: 28px;
+}
+
+.screen-toolbar-actions {
+  float: right;
+}
+
+.mini-btn {
+  display: inline-block;
+  padding: 5px 10px;
+  margin-left: 6px;
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: bold;
+  -webkit-border-radius: 6px;
+  border-radius: 6px;
+}
+
+.mini-btn-rose {
+  background: #9f1239;
+  border-color: #f43f5e;
+}
+
+.screen-stage {
+  position: absolute;
+  top: 40px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  text-align: center;
+  background: #000000;
+}
+
+.screen-img {
+  max-width: 100%;
+  max-height: 100%;
+  vertical-align: middle;
+}

@@ -9,6 +9,7 @@ const { createPingManager } = require('./lib/ping-monitor');
 const { createRemoteServer } = require('./lib/remote-server');
 const { createMacActions } = require('./lib/mac-actions');
 const { createZabbixService } = require('./lib/zabbix-service');
+const { createVirtualDisplayManager } = require('./lib/virtual-display');
 const { getDateKey, shouldTriggerReminder } = require('./lib/clock-tools');
 const {
   isValidVideoFile,
@@ -70,6 +71,11 @@ const pingMonitor = createPingManager({
 });
 const macActions = createMacActions();
 let remoteServer = null;
+const virtualDisplay = createVirtualDisplayManager({
+  binaryPath: app.isPackaged
+    ? path.join(process.resourcesPath, 'nova-display')
+    : path.join(__dirname, 'native', 'nova-display'),
+});
 const zabbixService = createZabbixService({
   onUpdate: (zState) => {
     if (popoverWindow && !popoverWindow.isDestroyed()) {
@@ -1085,6 +1091,7 @@ app.on('before-quit', () => {
   if (remoteServer) {
     remoteServer.stop().catch(() => {});
   }
+  virtualDisplay.stop();
   zabbixService.stopPolling();
   if (reminderLoopTimer) {
     clearInterval(reminderLoopTimer);
@@ -2387,7 +2394,7 @@ function getRemoteDeckState() {
     countdown: getCountdownSnapshot(),
     dockApps: favs,
     zabbix: zabbixService.getState(),
-    virtualDisplay: { active: false },
+    virtualDisplay: virtualDisplay.getState(),
   };
 }
 
@@ -2421,6 +2428,15 @@ async function handleRemoteAction(action, payload = {}) {
     case 'zabbix-refresh':
       await zabbixService.refresh();
       return { ok: true, zabbix: zabbixService.getState() };
+    case 'virtual-screen-toggle':
+      if (virtualDisplay.getState().active) {
+        return virtualDisplay.stop();
+      }
+      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps });
+    case 'virtual-screen-start':
+      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps });
+    case 'virtual-screen-stop':
+      return virtualDisplay.stop();
     default:
       return macActions.executeAction(action, payload);
   }
@@ -2435,6 +2451,8 @@ function ensureRemoteServer() {
       staticDir: path.join(__dirname, 'public', 'remote'),
       getState: getRemoteDeckState,
       onAction: handleRemoteAction,
+      onScreenStream: (req, res) => virtualDisplay.handleStreamRequest(req, res),
+      onScreenInput: (payload) => virtualDisplay.sendInput(payload),
     });
   }
   return remoteServer;
@@ -2667,7 +2685,7 @@ function getRemoteDeckState() {
     countdown: getCountdownSnapshot(),
     dockApps: favs,
     zabbix: zabbixService.getState(),
-    virtualDisplay: { active: false },
+    virtualDisplay: virtualDisplay.getState(),
   };
 }
 
@@ -2701,6 +2719,15 @@ async function handleRemoteAction(action, payload = {}) {
     case 'zabbix-refresh':
       await zabbixService.refresh();
       return { ok: true, zabbix: zabbixService.getState() };
+    case 'virtual-screen-toggle':
+      if (virtualDisplay.getState().active) {
+        return virtualDisplay.stop();
+      }
+      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps });
+    case 'virtual-screen-start':
+      return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps });
+    case 'virtual-screen-stop':
+      return virtualDisplay.stop();
     default:
       return macActions.executeAction(action, payload);
   }
@@ -2715,6 +2742,8 @@ function ensureRemoteServer() {
       staticDir: path.join(__dirname, 'public', 'remote'),
       getState: getRemoteDeckState,
       onAction: handleRemoteAction,
+      onScreenStream: (req, res) => virtualDisplay.handleStreamRequest(req, res),
+      onScreenInput: (payload) => virtualDisplay.sendInput(payload),
     });
   }
   return remoteServer;
