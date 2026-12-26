@@ -2453,17 +2453,25 @@ async function getRemoteDeckState() {
 
   const dockApps = await Promise.all(
     rawApps.slice(0, 16).map(async (item) => {
-      if (item.icon) return item;
-      let resolvedPath = item.path;
-      if (!resolvedPath || !fs.existsSync(resolvedPath)) {
-        const candidates = [
-          `/Applications/${item.name}.app`,
-          `/System/Applications/${item.name}.app`,
-          `/System/Applications/Utilities/${item.name}.app`,
-        ];
-        resolvedPath = candidates.find((c) => fs.existsSync(c)) || '';
+      let resolvedPath = item.path || '';
+      const appIdx = resolvedPath.indexOf('.app/');
+      if (appIdx !== -1) {
+        resolvedPath = resolvedPath.slice(0, appIdx + 4);
       }
-      const icon = resolvedPath ? await getCachedFileIcon(resolvedPath) : '';
+      if (!resolvedPath || !fs.existsSync(resolvedPath) || !resolvedPath.endsWith('.app')) {
+        const nameLower = item.name.toLowerCase();
+        if (nameLower === 'finder') {
+          resolvedPath = '/System/Library/CoreServices/Finder.app';
+        } else {
+          const candidates = [
+            `/Applications/${item.name}.app`,
+            `/System/Applications/${item.name}.app`,
+            `/System/Applications/Utilities/${item.name}.app`,
+          ];
+          resolvedPath = candidates.find((c) => fs.existsSync(c)) || resolvedPath;
+        }
+      }
+      const icon = resolvedPath ? await getCachedFileIcon(resolvedPath) : item.icon;
       return { name: item.name, path: resolvedPath || item.path, icon };
     })
   );

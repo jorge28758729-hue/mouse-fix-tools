@@ -1,0 +1,8 @@
+{
+  "name": "Liquid Deck",
+  "short_name": "Liquid Deck",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#050811",
+  "theme_color": "#050811"
+}

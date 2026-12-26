@@ -224,13 +224,21 @@
   document.getElementById('btn-deck-fullscreen')?.addEventListener('click', () => {
     const docEl = document.documentElement;
     const isFs = document.fullscreenElement || document.webkitFullscreenElement;
+    const reqFs = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
+    const exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+    if (!reqFs) {
+      showToast('En iPhone: Compartir → Agregar a Inicio para pantalla completa');
+      return;
+    }
     try {
       if (!isFs) {
-        (docEl.requestFullscreen || docEl.webkitRequestFullscreen)?.call(docEl);
-      } else {
-        (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+        reqFs.call(docEl);
+      } else if (exitFs) {
+        exitFs.call(document);
       }
-    } catch {}
+    } catch {
+      showToast('En iPhone: Compartir → Agregar a Inicio');
+    }
   });
 
   /* ---- 10-Day & Hourly Weather Modal ---- */
