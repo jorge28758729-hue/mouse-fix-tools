@@ -386,6 +386,35 @@
     });
   });
 
+  /* ---- Ping Add & Controls ---- */
+  document.getElementById('ping-add-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('ping-target-input');
+    const val = inp?.value.trim();
+    if (!val) return;
+    sendAction('ping-start', { target: val }, () => {
+      inp.value = '';
+      fetchState();
+    });
+  });
+
+  document.getElementById('ping-list')?.addEventListener('click', (e) => {
+    const stopBtn = e.target.closest('[data-ping-stop]');
+    if (stopBtn) {
+      sendAction('ping-stop', { id: stopBtn.getAttribute('data-ping-stop') }, () => fetchState());
+      return;
+    }
+    const startBtn = e.target.closest('[data-ping-start]');
+    if (startBtn) {
+      sendAction('ping-start', { target: startBtn.getAttribute('data-ping-start') }, () => fetchState());
+      return;
+    }
+    const remBtn = e.target.closest('[data-ping-remove]');
+    if (remBtn) {
+      sendAction('ping-remove', { id: remBtn.getAttribute('data-ping-remove') }, () => fetchState());
+    }
+  });
+
   /* ---- Virtual Screen & True Fullscreen ---- */
   const screenOverlay = document.getElementById('screen-overlay');
   const screenToolbar = document.getElementById('screen-toolbar');
@@ -573,13 +602,43 @@
       ? '<div class="empty-state">Sin recordatorios</div>'
       : reminders.map((r) => `<div class="reminder-item"><button type="button" class="mini-btn" data-rem-id="${esc(r.id)}">${r.enabled ? '✓' : '○'}</button> <strong>${esc(r.time)}</strong> ${esc(r.text)}</div>`).join('');
 
-    // Monitors Tab lists
+    // Monitors Tab lists (with Diagnosis + Live Traceroute Hops)
     const pingListEl = document.getElementById('ping-list');
     pingListEl.innerHTML = pingItems.length === 0
       ? '<div class="empty-state">Sin destinos configurados</div>'
       : pingItems.map((p) => {
-          const ms = p.lastMs !== null && p.lastMs !== undefined ? `${p.lastMs} ms` : '--';
-          return `<div class="monitor-item${p.hasAlert ? ' item-alert' : ''}"><div class="monitor-top"><span>${esc(p.target || p.id)}</span><span>${esc(ms)}</span></div><div class="monitor-meta">${esc(p.resolvedIp ? `IP: ${p.resolvedIp} · ` : '')}${esc(`${p.lossPct ?? 0}% pérdida`)}</div></div>`;
+          const ms = p.lastMs !== null && p.lastMs !== undefined ? `${p.lastMs}ms` : (p.sent > 0 ? 'ERR' : '--');
+          const ipPart = p.isHostname ? (p.dnsError ? ' · Error DNS' : (p.resolvedIp ? ` → ${p.resolvedIp}` : ' · Resolviendo...')) : '';
+          const diag = p.diagnosis;
+          const diagCls = diag?.level === 'error' ? 'diag-error' : diag?.level === 'warn' ? 'diag-warn' : diag?.level === 'ok' ? 'diag-ok' : '';
+          const diagHtml = diag ? `<div class="diag-box ${diagCls}"><strong>${esc(diag.title)}</strong><div>${esc(diag.detail)}</div></div>` : '';
+          const hops = p.hops || [];
+          const hopsHtml = (hops.length > 0 || p.traceStatus === 'discovering')
+            ? `<div class="hops-box">
+                <div class="hop-row hop-head"><span>#</span><span>IP</span><span style="text-align:right">Últ/Prom</span><span style="text-align:right">Pérd</span></div>
+                ${hops.map((h) => h.silent
+                  ? `<div class="hop-row"><span style="opacity:.5">${h.hop}</span><span style="grid-column:2/5;opacity:.45;font-style:italic">* Sin respuesta</span></div>`
+                  : `<div class="hop-row">
+                      <span style="opacity:.5">${h.hop}</span>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${p.resolvedIp && h.ip === p.resolvedIp ? 'color:#34d399;font-weight:700' : ''}">${esc(h.ip)}</span>
+                      <span style="text-align:right">${h.lastMs !== null ? `${h.lastMs}` : (h.sent > 0 ? 'ERR' : '--')}/${h.avgMs ?? '--'}</span>
+                      <span style="text-align:right;font-weight:700;color:${h.lossPct >= 10 ? '#fb7185' : h.lossPct > 0 ? '#fbbf24' : '#34d399'}">${h.lossPct}%</span>
+                    </div>`
+                ).join('')}
+              </div>`
+            : '';
+          const toggleBtn = p.active
+            ? `<button type="button" class="mini-btn" data-ping-stop="${esc(p.id)}">■</button>`
+            : `<button type="button" class="mini-btn" data-ping-start="${esc(p.target)}">▶</button>`;
+          return `<div class="monitor-item${p.hasAlert ? ' item-alert' : ''}">
+            <div class="monitor-top">
+              <span>${esc(p.target || p.id)}<span style="font-weight:400;opacity:.7;font-size:10.5px">${esc(ipPart)}</span></span>
+              <span>${esc(ms)} ${toggleBtn} <button type="button" class="mini-btn mini-btn-rose" data-ping-remove="${esc(p.id)}">×</button></span>
+            </div>
+            <div class="monitor-meta">Prom ${p.avgMs ?? '--'}ms · Mín/Máx ${p.minMs ?? '--'}/${p.maxMs ?? '--'}ms · Jit ${p.jitterMs ?? 0}ms · ${p.sent}/${p.lost} (${p.lossPct}%)</div>
+            ${diagHtml}
+            ${hopsHtml}
+          </div>`;
         }).join('');
 
     const zabListEl = document.getElementById('zabbix-list');

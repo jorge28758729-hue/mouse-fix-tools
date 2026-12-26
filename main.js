@@ -2570,6 +2570,8 @@ async function handleRemoteAction(action, payload = {}) {
       return pingMonitor.start(payload?.target);
     case 'ping-stop':
       return pingMonitor.stop(payload?.id);
+    case 'ping-remove':
+      return pingMonitor.remove(payload?.id);
     case 'ping-select':
       return pingMonitor.select(payload?.id);
     case 'countdown-start':

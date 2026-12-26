@@ -222,7 +222,11 @@
       <!-- TAB 4: MONITORES & PANTALLA -->
       <section id="tab-monitores" class="tab-panel bento-3 hidden">
         <div class="glass-card">
-          <div class="section-title">Monitores de Ping</div>
+          <div class="section-title">Monitores de Ping &amp; Traceroute</div>
+          <form id="ping-add-form" class="inline-form" style="grid-template-columns: 1fr auto;">
+            <input type="text" id="ping-target-input" class="text-input" placeholder="8.8.8.8 o google.com" style="margin-bottom:0">
+            <button type="submit" class="deck-btn deck-btn-emerald">+ Ping</button>
+          </form>
           <div id="ping-list" class="monitor-list">
             <div class="empty-state">Sin destinos configurados</div>
           </div>
