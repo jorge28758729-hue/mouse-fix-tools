@@ -288,6 +288,12 @@ public class NovaHandler
     private static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
     private static extern bool BringWindowToTop(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -747,6 +753,30 @@ public class NovaHandler
         }
     }
 
+    public static void WindowAction(long hwndLong, string action)
+    {
+        IntPtr hWnd = new IntPtr(hwndLong);
+        if (hWnd == IntPtr.Zero) return;
+        switch ((action ?? "").ToLowerInvariant())
+        {
+            case "minimize":
+                ShowWindow(hWnd, 6); // SW_MINIMIZE
+                break;
+            case "maximize":
+                ShowWindow(hWnd, 3); // SW_MAXIMIZE
+                break;
+            case "restore":
+                ShowWindow(hWnd, 9); // SW_RESTORE
+                break;
+            case "toggle-maximize":
+                ShowWindow(hWnd, IsZoomed(hWnd) ? 9 : 3);
+                break;
+            case "close":
+                PostMessage(hWnd, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+                break;
+        }
+    }
+
     public static void AttachWallpaper(long hwndLong)
     {
         IntPtr child = new IntPtr(hwndLong);
@@ -877,6 +907,9 @@ $null = $stdinJob.AddScript({
                 }
                 'focus-window' {
                     [NovaHandler]::FocusWindow([int64]$msg.hwnd)
+                }
+                'window-action' {
+                    [NovaHandler]::WindowAction([int64]$msg.hwnd, [string]$msg.action)
                 }
                 'open-start-menu' {
                     [NovaHandler]::SendShortcut(@(0x5B))

@@ -422,6 +422,11 @@ export default function FloatingTopBar() {
               onMouseEnter={(e) => showLabel(e, 'Inicio de Windows')}
               onMouseLeave={hideLabel}
               onClick={(e) => triggerClickAnim('start', e, () => window.electronAPI?.openStartMenu?.())}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                hideLabel();
+                window.electronAPI?.openBarContextMenu?.({ kind: 'start' });
+              }}
               className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center shrink-0 cursor-pointer"
             >
               <svg width="17" height="17" viewBox="0 0 16 16" fill="none">
@@ -447,6 +452,15 @@ export default function FloatingTopBar() {
                   onClick={(e) =>
                     triggerClickAnim(`fav-${fav.path}`, e, () => window.electronAPI?.launchFavoriteApp?.(fav.path))
                   }
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    hideLabel();
+                    window.electronAPI?.openBarContextMenu?.({
+                      kind: 'favorite',
+                      path: fav.path,
+                      name: fav.name,
+                    });
+                  }}
                   className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center shrink-0 cursor-pointer overflow-hidden p-1.5"
                 >
                   {fav.icon ? (
@@ -487,6 +501,17 @@ export default function FloatingTopBar() {
                   onClick={(e) =>
                     triggerClickAnim(`win-${win.hwnd}`, e, () => window.electronAPI?.focusOpenWindow?.(win.hwnd))
                   }
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    hideLabel();
+                    window.electronAPI?.openBarContextMenu?.({
+                      kind: 'window',
+                      hwnd: win.hwnd,
+                      title: win.title,
+                      proc: win.proc,
+                      exe: win.exe,
+                    });
+                  }}
                   className={`relative w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer p-1.5 ${
                     win.active
                       ? 'bg-cyan-500/20 border-cyan-400/45'

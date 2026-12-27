@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openStartMenu: () => ipcRenderer.send('floating-bar-open-start'),
   launchFavoriteApp: (appPath) => ipcRenderer.send('floating-bar-launch-app', appPath),
   focusOpenWindow: (hwnd) => ipcRenderer.send('floating-bar-focus-window', hwnd),
+  openBarContextMenu: (payload) => ipcRenderer.send('floating-bar-context-menu', payload),
   toggleTendederoWindow: () => ipcRenderer.send('floating-bar-toggle-tendedero'),
   openMonitorPopover: (tab) => ipcRenderer.send('floating-bar-open-popover', tab),
   openMainWindow: () => ipcRenderer.send('floating-bar-open-main'),

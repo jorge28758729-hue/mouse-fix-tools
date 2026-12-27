@@ -39,6 +39,7 @@ let winTriggerHoldTimer = null;
 let barAutoHideCheckTimer = null;
 let isTriggerKeyHeld = false;
 let tendederoAutoHideTimer = null;
+let isBarContextMenuOpen = false;
 const iconCache = new Map();
 
 async function getCachedFileIcon(filePath) {
@@ -1057,6 +1058,10 @@ function startBarAutoHideCheck() {
       barAutoHideCheckTimer = null;
       return;
     }
+    if (isBarContextMenuOpen) {
+      awayCount = 0;
+      return;
+    }
     if (isCursorNearBarOrEdge(fb)) {
       awayCount = 0;
     } else {
@@ -1600,6 +1605,178 @@ ipcMain.on('floating-bar-launch-app', (event, appPath) => {
 ipcMain.on('floating-bar-focus-window', (event, hwnd) => {
   hideFloatingBarIfAuto();
   if (hwnd) sendNativeCommand({ cmd: 'focus-window', hwnd });
+});
+
+function resolveShortcutTarget(filePath) {
+  if (!filePath) return '';
+  if (String(filePath).toLowerCase().endsWith('.lnk')) {
+    try {
+      const info = shell.readShortcutLink(filePath);
+      if (info?.target && fs.existsSync(info.target)) return info.target;
+    } catch {}
+  }
+  return filePath;
+}
+
+ipcMain.on('floating-bar-context-menu', async (event, payload = {}) => {
+  if (!floatingBarWindow || floatingBarWindow.isDestroyed()) return;
+  const kind = payload?.kind;
+  const template = [];
+
+  if (kind === 'favorite') {
+    const appPath = String(payload.path || '').trim();
+    const appName = String(payload.name || 'Aplicación').trim();
+    const targetPath = resolveShortcutTarget(appPath);
+    if (!appPath) return;
+
+    template.push(
+      {
+        label: `Abrir ${appName}`,
+        click: () => {
+          hideFloatingBarIfAuto();
+          shell.openPath(appPath);
+        },
+      },
+      {
+        label: 'Ejecutar como administrador',
+        click: () => {
+          hideFloatingBarIfAuto();
+          const { execFile } = require('node:child_process');
+          const escaped = String(targetPath || appPath).replace(/'/g, "''");
+          execFile('powershell.exe', ['-NoProfile', '-Command', `Start-Process -FilePath '${escaped}' -Verb RunAs`], { windowsHide: true }, () => {});
+        },
+      },
+      {
+        label: 'Abrir ubicación del archivo',
+        enabled: Boolean(targetPath && fs.existsSync(targetPath)),
+        click: () => {
+          hideFloatingBarIfAuto();
+          shell.showItemInFolder(targetPath);
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quitar de favoritas',
+        click: async () => {
+          const fb = loadConfig().floatingBar || {};
+          const nextFavs = (fb.favorites || []).filter((f) => f.path !== appPath);
+          const next = { ...fb, favorites: nextFavs };
+          saveConfig({ floatingBar: next });
+          if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+            floatingBarWindow.webContents.send('floating-bar-config', next);
+          }
+        },
+      }
+    );
+  } else if (kind === 'window') {
+    const hwnd = Number(payload.hwnd);
+    const exePath = String(payload.exe || '').trim();
+    const procName = String(payload.proc || payload.title || 'Ventana').trim();
+    if (!hwnd) return;
+
+    const fb = loadConfig().floatingBar || {};
+    const alreadyPinned = exePath && (fb.favorites || []).some((f) => String(f.path || '').toLowerCase() === exePath.toLowerCase());
+
+    template.push(
+      {
+        label: 'Traer al frente',
+        click: () => {
+          hideFloatingBarIfAuto();
+          sendNativeCommand({ cmd: 'focus-window', hwnd });
+        },
+      },
+      {
+        label: 'Minimizar',
+        click: () => {
+          hideFloatingBarIfAuto();
+          sendNativeCommand({ cmd: 'window-action', hwnd, action: 'minimize' });
+        },
+      },
+      {
+        label: 'Maximizar / Restaurar',
+        click: () => {
+          hideFloatingBarIfAuto();
+          sendNativeCommand({ cmd: 'window-action', hwnd, action: 'toggle-maximize' });
+        },
+      }
+    );
+
+    if (exePath && fs.existsSync(exePath)) {
+      template.push({ type: 'separator' });
+      template.push({
+        label: alreadyPinned ? 'Ya está en favoritas' : 'Fijar en favoritas',
+        enabled: !alreadyPinned,
+        click: async () => {
+          const curFb = loadConfig().floatingBar || {};
+          const icon = await getCachedFileIcon(exePath);
+          const nextFavs = [...(curFb.favorites || []), { name: procName, path: exePath, icon }];
+          const next = { ...curFb, favorites: nextFavs };
+          saveConfig({ floatingBar: next });
+          if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+            floatingBarWindow.webContents.send('floating-bar-config', next);
+          }
+        },
+      });
+      template.push({
+        label: 'Abrir ubicación del archivo',
+        click: () => {
+          hideFloatingBarIfAuto();
+          shell.showItemInFolder(exePath);
+        },
+      });
+    }
+
+    template.push(
+      { type: 'separator' },
+      {
+        label: 'Cerrar ventana',
+        click: () => {
+          hideFloatingBarIfAuto();
+          sendNativeCommand({ cmd: 'window-action', hwnd, action: 'close' });
+          setTimeout(() => sendNativeCommand({ cmd: 'list-open-windows' }), 250);
+        },
+      }
+    );
+  } else if (kind === 'start') {
+    const { execFile } = require('node:child_process');
+    template.push(
+      {
+        label: 'Administrador de tareas',
+        click: () => {
+          hideFloatingBarIfAuto();
+          execFile('taskmgr.exe', [], { windowsHide: true }, () => {});
+        },
+      },
+      {
+        label: 'Configuración de pantalla',
+        click: () => {
+          hideFloatingBarIfAuto();
+          shell.openExternal('ms-settings:display');
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Abrir configuración de MOUSE FIX',
+        click: () => {
+          hideFloatingBarIfAuto();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.show();
+            mainWindow.focus();
+          }
+        },
+      }
+    );
+  }
+
+  if (template.length === 0) return;
+  isBarContextMenuOpen = true;
+  const menu = Menu.buildFromTemplate(template);
+  menu.popup({
+    window: floatingBarWindow,
+    callback: () => {
+      isBarContextMenuOpen = false;
+    },
+  });
 });
 
 ipcMain.on('floating-bar-toggle-tendedero', () => {
