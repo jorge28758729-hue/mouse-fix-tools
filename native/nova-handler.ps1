@@ -779,16 +779,36 @@ public class NovaHandler
 
     public static void TrimChromeMemory()
     {
+        TrimProcessMemory(0, "chrome");
+    }
+
+    public static void TrimProcessMemory(int pid, string name)
+    {
         int trimmed = 0;
-        foreach (var proc in Process.GetProcessesByName("chrome"))
+        if (pid > 4)
         {
             try
             {
-                if (EmptyWorkingSet(proc.Handle)) trimmed++;
+                var proc = Process.GetProcessById(pid);
+                if (proc != null && EmptyWorkingSet(proc.Handle)) trimmed++;
             }
             catch { }
         }
-        Emit("{\"type\":\"chrome-trimmed\",\"count\":" + trimmed + "}");
+        else if (!string.IsNullOrWhiteSpace(name))
+        {
+            string cleanName = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                ? name.Substring(0, name.Length - 4)
+                : name;
+            foreach (var proc in Process.GetProcessesByName(cleanName))
+            {
+                try
+                {
+                    if (proc.Id > 4 && EmptyWorkingSet(proc.Handle)) trimmed++;
+                }
+                catch { }
+            }
+        }
+        Emit("{\"type\":\"process-trimmed\",\"pid\":" + pid + ",\"count\":" + trimmed + "}");
     }
 
     public static void SetInvertScroll(bool enabled)
@@ -872,6 +892,11 @@ $null = $stdinJob.AddScript({
                 }
                 'trim-chrome-ram' {
                     [NovaHandler]::TrimChromeMemory()
+                }
+                'trim-process-ram' {
+                    $tPid = if ($null -ne $msg.pid) { [int]$msg.pid } else { 0 }
+                    $tName = if ($null -ne $msg.name) { [string]$msg.name } else { '' }
+                    [NovaHandler]::TrimProcessMemory($tPid, $tName)
                 }
                 'attach-wallpaper' {
                     [NovaHandler]::AttachWallpaper([int64]$msg.hwnd)

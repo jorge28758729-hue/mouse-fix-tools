@@ -603,6 +603,16 @@ const MonitorPopover = () => {
     }
   };
 
+  const handleTrimProcess = async (proc) => {
+    const res = await window.electronAPI?.trimProcessRam?.({ pid: proc.pid, name: proc.name });
+    if (res?.ok) {
+      setFeedback({ type: 'ok', text: `Memoria inactiva de ${proc.name} (#${proc.pid}) enviada a memoria virtual.` });
+      setTimeout(() => loadProcesses(tab), 400);
+    } else {
+      setFeedback({ type: 'err', text: res?.error || 'No se pudo enviar a memoria virtual' });
+    }
+  };
+
   const filteredProcesses = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return processes;
@@ -1091,6 +1101,15 @@ const MonitorPopover = () => {
                       </span>
                     ) : (
                       <div className="shrink-0 flex items-center gap-1">
+                        {tab === 'ram' && (
+                          <button
+                            onClick={() => handleTrimProcess(proc)}
+                            className="px-2 py-1 rounded-lg bg-purple-500/15 hover:bg-purple-500/30 border border-purple-400/30 text-purple-200 text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Enviar memoria inactiva a memoria virtual"
+                          >
+                            M.Virtual
+                          </button>
+                        )}
                         <button
                           onClick={() => handleKill(proc, 'SIGTERM')}
                           className="px-2 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/25 border border-amber-500/25 text-amber-300 text-[10px] font-bold flex items-center gap-1 transition-colors"

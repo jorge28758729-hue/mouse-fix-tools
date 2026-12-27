@@ -69,6 +69,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   showBarTooltip: (payload) => ipcRenderer.send('bar-show-tooltip', payload),
   hideBarTooltip: () => ipcRenderer.send('bar-hide-tooltip'),
   trimChromeRam: () => ipcRenderer.invoke('trim-chrome-ram'),
+  trimProcessRam: (payload) => ipcRenderer.invoke('trim-process-ram', payload),
   onFloatingBarConfig: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('floating-bar-config', subscription);

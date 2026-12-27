@@ -307,7 +307,7 @@
       return '<div class="empty-state">Sin capturas recientes</div>';
     }
     return items.map((ti) => {
-      if (ti.type === 'text' && ti.text) {
+      if ((ti.type === 'text' || ti.kind === 'text') && ti.text) {
         return `<div class="tend-card" data-tend-text="${esc(ti.text)}"><span class="tend-badge tend-badge-txt">Texto · Tocá para copiar</span><div class="tend-text">${esc(ti.text)}</div></div>`;
       }
       if (ti.filePath) {
@@ -654,7 +654,9 @@
       btnVirtual.textContent = 'Detener Pantalla';
       btnVirtual.className = 'deck-btn deck-btn-rose full-btn';
       btnOpenScreen.className = 'deck-btn deck-btn-emerald full-btn';
-      vStatus.textContent = `Activo (${vdisp.mirrorMain ? 'Espejo' : 'Extendido'} ${vdisp.resolution || '1024x600'})`;
+      vStatus.textContent = vdisp.note
+        ? `Activo (${vdisp.mirrorMain ? 'Espejo' : 'Extendido'} ${vdisp.resolution || '1024x600'}) · ${vdisp.note}`
+        : `Activo (${vdisp.mirrorMain ? 'Espejo' : 'Extendido'} ${vdisp.resolution || '1024x600'})`;
       previewBox.classList.remove('hidden');
       if (!streamActiveUrl) {
         streamActiveUrl = buildStreamUrl('p');
