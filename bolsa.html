@@ -308,7 +308,6 @@
       <div class="header">
         <span>Bolsa (<span id="count">0</span>) · <span id="total-size">0 B</span></span>
         <div class="header-actions">
-          <button class="btn" id="btn-settings" title="Configurar creative.net.ar">Ajustes</button>
           <button class="btn btn-danger" id="btn-clear">Vaciar</button>
           <button class="btn" id="btn-hide">Ocultar</button>
         </div>
@@ -357,42 +356,6 @@
       <div class="status-line" id="status-line">
         <span id="status-text">Listo</span>
       </div>
-
-      <!-- Panel de Ajustes SFTP -->
-      <div class="settings-panel" id="settings-panel">
-        <div class="section-title">
-          <span>Configuración SFTP · Google Drive</span>
-          <button class="btn" id="btn-close-settings">Cerrar</button>
-        </div>
-        <div class="field-grid">
-          <div>
-            <label class="label">Servidor (Host)</label>
-            <input class="input" id="cfg-host" style="width:100%;" placeholder="jabcontrol.duckdns.org" />
-          </div>
-          <div>
-            <label class="label">Puerto</label>
-            <input class="input" id="cfg-port" style="width:100%;" type="number" placeholder="22" />
-          </div>
-        </div>
-        <div class="field-grid" style="grid-template-columns:1fr 1fr;">
-          <div>
-            <label class="label">Usuario</label>
-            <input class="input" id="cfg-user" style="width:100%;" placeholder="debian" />
-          </div>
-          <div>
-            <label class="label">Contraseña</label>
-            <input class="input" id="cfg-pass" style="width:100%;" type="password" placeholder="(guardada)" />
-          </div>
-        </div>
-        <div>
-          <label class="label">Ruta de Google Drive en el servidor</label>
-          <input class="input" id="cfg-path" style="width:100%;" placeholder="/mnt/gdrive" />
-        </div>
-        <div class="row" style="margin-top:auto;justify-content:flex-end;">
-          <button class="btn" id="btn-test-cloud">Probar conexión</button>
-          <button class="btn btn-primary" id="btn-save-cloud">Guardar</button>
-        </div>
-      </div>
     </div>
   </div>
 
@@ -409,7 +372,6 @@
     const codeResultEl = document.getElementById('code-result');
     const codeValueEl = document.getElementById('code-value');
     const codeExpEl = document.getElementById('code-exp');
-    const settingsPanelEl = document.getElementById('settings-panel');
 
     let currentItems = [];
     let currentPeers = [];
@@ -539,25 +501,20 @@
       }
     }
 
-    // Drag & Drop (OS files + Tendedero cards)
-    dropzoneEl.addEventListener('dragover', (e) => {
+    // Drag & Drop anywhere on Bolsa window (OS files + Tendedero cards)
+    function handleDragOver(e) {
       e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
       dropzoneEl.classList.add('drag-over');
-    });
-    dropzoneEl.addEventListener('dragleave', () => {
-      dropzoneEl.classList.remove('drag-over');
-    });
-    dropzoneEl.addEventListener('drop', async (e) => {
+    }
+    function handleDragLeave(e) {
+      if (!e.relatedTarget || !document.body.contains(e.relatedTarget)) {
+        dropzoneEl.classList.remove('drag-over');
+      }
+    }
+    async function handleDrop(e) {
       e.preventDefault();
       dropzoneEl.classList.remove('drag-over');
-
-      const tendId = e.dataTransfer?.getData('application/x-mousefix-tendedero');
-      if (tendId) {
-        const res = await window.electronAPI.bolsaAddTendederoItem(tendId);
-        renderItems(res.items);
-        if (res.ok) setStatus('Ítem del Tendedero agregado a la Bolsa.', 'ok');
-        return;
-      }
 
       const files = Array.from(e.dataTransfer?.files || []);
       const paths = files.map((f) => window.electronAPI.getPathForFile(f)).filter(Boolean);
@@ -565,8 +522,19 @@
         const res = await window.electronAPI.bolsaAddFiles(paths);
         renderItems(res.items);
         setStatus(`${res.addedCount} archivo(s) agregado(s).`, 'ok');
+        return;
       }
-    });
+
+      const plain = e.dataTransfer?.getData('text/plain') || '';
+      const tendId = plain.startsWith('mousefix-tendedero:') ? plain.slice('mousefix-tendedero:'.length) : null;
+      const res = await window.electronAPI.bolsaDropTendedero(tendId);
+      renderItems(res.items);
+      if (res.ok) setStatus('Ítem del Tendedero agregado a la Bolsa.', 'ok');
+    }
+
+    document.addEventListener('dragover', handleDragOver);
+    document.addEventListener('dragleave', handleDragLeave);
+    document.addEventListener('drop', handleDrop);
 
     document.getElementById('btn-pick').addEventListener('click', async () => {
       const res = await window.electronAPI.bolsaPickFiles();
@@ -646,48 +614,6 @@
       const peers = await window.electronAPI.bolsaRefreshPeers();
       renderPeers(peers);
       setStatus('Buscando equipos en la red local...');
-    });
-
-    // Settings panel
-    document.getElementById('btn-settings').addEventListener('click', async () => {
-      const cfg = await window.electronAPI.bolsaGetConfig();
-      document.getElementById('cfg-host').value = cfg.host || 'jabcontrol.duckdns.org';
-      document.getElementById('cfg-port').value = cfg.port || 22;
-      document.getElementById('cfg-user').value = cfg.username || 'debian';
-      document.getElementById('cfg-pass').value = '';
-      document.getElementById('cfg-pass').placeholder = cfg.hasPassword ? '(contraseña guardada)' : 'Ingresar contraseña';
-      document.getElementById('cfg-path').value = cfg.remoteBasePath || '/mnt/gdrive';
-      settingsPanelEl.classList.add('active');
-    });
-
-    document.getElementById('btn-close-settings').addEventListener('click', () => {
-      settingsPanelEl.classList.remove('active');
-    });
-
-    function readSettingsForm() {
-      return {
-        host: document.getElementById('cfg-host').value.trim(),
-        port: Number(document.getElementById('cfg-port').value) || 22,
-        username: document.getElementById('cfg-user').value.trim(),
-        password: document.getElementById('cfg-pass').value,
-        remoteBasePath: document.getElementById('cfg-path').value.trim(),
-      };
-    }
-
-    document.getElementById('btn-test-cloud').addEventListener('click', async () => {
-      setStatus('Probando conexión SFTP...');
-      const res = await window.electronAPI.bolsaTestCloud(readSettingsForm());
-      if (res.ok) {
-        setStatus(`Conexión OK (${res.remoteRoot})`, 'ok');
-      } else {
-        setStatus(res.error || 'Error de conexión.', 'err');
-      }
-    });
-
-    document.getElementById('btn-save-cloud').addEventListener('click', async () => {
-      await window.electronAPI.bolsaSaveConfig(readSettingsForm());
-      settingsPanelEl.classList.remove('active');
-      setStatus('Configuración guardada.', 'ok');
     });
 
     // Live updates from main

@@ -71,6 +71,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   bolsaAddFiles: (paths) => ipcRenderer.invoke('bolsa-add-files', paths),
   bolsaPickFiles: () => ipcRenderer.invoke('bolsa-pick-files'),
   bolsaAddTendederoItem: (captureId) => ipcRenderer.invoke('bolsa-add-tendedero-item', captureId),
+  bolsaDropTendedero: (captureId) => ipcRenderer.invoke('bolsa-drop-tendedero', captureId),
+  setDraggedTendederoId: (captureId) => ipcRenderer.send('tendedero-set-drag-id', captureId),
   bolsaRemoveItem: (id) => ipcRenderer.invoke('bolsa-remove-item', id),
   bolsaClear: () => ipcRenderer.invoke('bolsa-clear'),
   bolsaGetConfig: () => ipcRenderer.invoke('bolsa-get-config'),

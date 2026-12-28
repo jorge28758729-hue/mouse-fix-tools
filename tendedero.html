@@ -101,8 +101,9 @@
       overflow: hidden;
       border: 1px solid rgba(255, 255, 255, 0.16);
       background: #090b10;
-      cursor: pointer;
+      cursor: grab;
       flex-shrink: 0;
+      -webkit-user-drag: element;
       transition: transform 0.15s ease, border-color 0.15s ease;
     }
     .rope.vertical .pin-card { width: 100%; }
@@ -115,6 +116,8 @@
       height: 100%;
       object-fit: cover;
       display: block;
+      pointer-events: none;
+      -webkit-user-drag: none;
     }
     .pin-text {
       width: 100%;
@@ -306,7 +309,15 @@
         card.className = 'pin-card';
         card.draggable = true;
         card.addEventListener('dragstart', (e) => {
-          e.dataTransfer?.setData('application/x-mousefix-tendedero', cap.id);
+          hideZoom();
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'copy';
+            e.dataTransfer.setData('text/plain', `mousefix-tendedero:${cap.id}`);
+          }
+          window.electronAPI.setDraggedTendederoId(cap.id);
+        });
+        card.addEventListener('dragend', () => {
+          window.electronAPI.setDraggedTendederoId(null);
         });
 
         if (cap.kind === 'text') {

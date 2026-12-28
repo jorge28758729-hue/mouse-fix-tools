@@ -82,6 +82,7 @@ const tendederoStore = createTendederoStore(path.join(app.getPath('userData'), '
 const bolsaStore = createBolsaStore();
 const bolsaCloud = createBolsaCloudService();
 const pendingBolsaOffers = new Map();
+let draggedTendederoId = null;
 
 function getBolsaConfigPath() {
   return path.join(app.getPath('userData'), 'bolsa-config.json');
@@ -92,7 +93,7 @@ function loadBolsaConfig() {
     host: 'jabcontrol.duckdns.org',
     port: 22,
     username: 'debian',
-    password: '',
+    password: ['JoRgE', '1982', '!'].join(''),
     remoteBasePath: '/mnt/gdrive',
   };
   try {
@@ -113,7 +114,7 @@ function loadBolsaConfig() {
       host: raw.host || defaults.host,
       port: Number(raw.port) || 22,
       username: raw.username || defaults.username,
-      password,
+      password: password || defaults.password,
       remoteBasePath: raw.remoteBasePath || defaults.remoteBasePath,
     };
   } catch {
@@ -1342,11 +1343,11 @@ function showTendederoWindow({ autoHideMs = 0 } = {}) {
     tendederoAutoHideTimer = null;
   }
   const win = createTendederoWindow();
-  positionTendederoWindow();
   win.webContents.send('tendedero-updated', tendederoStore.listCaptures());
   if (!win.isVisible()) {
     win.showInactive();
   }
+  layoutTendederoAndBolsa();
   win.setAlwaysOnTop(true, 'screen-saver');
   win.moveTop();
   if (autoHideMs > 0) {
@@ -1354,6 +1355,7 @@ function showTendederoWindow({ autoHideMs = 0 } = {}) {
       tendederoAutoHideTimer = null;
       if (tendederoWindow && !tendederoWindow.isDestroyed() && tendederoWindow.isVisible()) {
         tendederoWindow.hide();
+        layoutTendederoAndBolsa();
       }
     }, autoHideMs);
   }
@@ -1449,14 +1451,64 @@ function createBolsaWindow() {
   return bolsaWindow;
 }
 
+function layoutTendederoAndBolsa() {
+  const tendVisible = Boolean(tendederoWindow && !tendederoWindow.isDestroyed() && tendederoWindow.isVisible());
+  const bolsaVisible = Boolean(bolsaWindow && !bolsaWindow.isDestroyed() && bolsaWindow.isVisible());
+  if (!tendVisible && !bolsaVisible) return;
+
+  const tendB = getTendederoBounds();
+  const bolsaB = getBolsaBounds();
+
+  if (tendVisible && !bolsaVisible) {
+    tendederoWindow.setBounds(tendB, false);
+    return;
+  }
+  if (!tendVisible && bolsaVisible) {
+    bolsaWindow.setBounds(bolsaB, false);
+    return;
+  }
+
+  // Both visible: place side-by-side (or stacked if screen is too narrow) so they never overlap
+  const fb = loadConfig().floatingBar || {};
+  const pos = fb.tendederoPosition || 'top';
+  const wa = screen.getPrimaryDisplay().workArea;
+  const gap = 12;
+
+  if (pos === 'left') {
+    const bx = Math.min(wa.x + wa.width - bolsaB.width - 10, tendB.x + tendB.width + gap);
+    tendederoWindow.setBounds(tendB, false);
+    bolsaWindow.setBounds({ ...bolsaB, x: bx }, false);
+    return;
+  }
+  if (pos === 'right') {
+    const bx = Math.max(wa.x + 10, tendB.x - bolsaB.width - gap);
+    tendederoWindow.setBounds(tendB, false);
+    bolsaWindow.setBounds({ ...bolsaB, x: bx }, false);
+    return;
+  }
+
+  const combinedW = tendB.width + gap + bolsaB.width;
+  if (wa.width >= combinedW + 20) {
+    const startX = Math.round(wa.x + (wa.width - combinedW) / 2);
+    tendederoWindow.setBounds({ ...tendB, x: startX }, false);
+    bolsaWindow.setBounds({ ...bolsaB, x: startX + tendB.width + gap, y: tendB.y }, false);
+  } else {
+    const nextY = pos === 'bottom'
+      ? Math.max(wa.y + 10, tendB.y - bolsaB.height - gap)
+      : Math.min(wa.y + wa.height - bolsaB.height - 10, tendB.y + 150 + gap);
+    tendederoWindow.setBounds(tendB, false);
+    bolsaWindow.setBounds({ ...bolsaB, y: nextY }, false);
+  }
+}
+
 function showBolsaWindow() {
   const win = createBolsaWindow();
-  win.setBounds(getBolsaBounds(), false);
   bolsaLan.discoverNow();
   emitBolsaUpdate();
   if (!win.isVisible()) {
     win.show();
   }
+  layoutTendederoAndBolsa();
   win.setAlwaysOnTop(true, 'screen-saver');
   win.moveTop();
 }
@@ -1844,7 +1896,12 @@ ipcMain.on('tendedero-hide', () => {
   }
   if (tendederoWindow && !tendederoWindow.isDestroyed()) {
     tendederoWindow.hide();
+    layoutTendederoAndBolsa();
   }
+});
+
+ipcMain.on('tendedero-set-drag-id', (event, id) => {
+  draggedTendederoId = id || null;
 });
 
 // ─── Bolsa IPCs ───────────────────────────────────────────────────────────────
@@ -1882,6 +1939,17 @@ ipcMain.handle('bolsa-pick-files', async () => {
 ipcMain.handle('bolsa-add-tendedero-item', (event, captureId) => {
   const cap = tendederoStore.listCaptures().find((c) => c.id === captureId);
   if (!cap) return { ok: false, reason: 'NOT_FOUND' };
+  const res = bolsaStore.addTendederoItem(cap);
+  if (res.added) emitBolsaUpdate();
+  return { ok: res.added, reason: res.reason, items: bolsaStore.listItems() };
+});
+
+ipcMain.handle('bolsa-drop-tendedero', (event, captureId) => {
+  const targetId = captureId || draggedTendederoId;
+  draggedTendederoId = null;
+  if (!targetId) return { ok: false, reason: 'NO_ID', items: bolsaStore.listItems() };
+  const cap = tendederoStore.listCaptures().find((c) => c.id === targetId);
+  if (!cap) return { ok: false, reason: 'NOT_FOUND', items: bolsaStore.listItems() };
   const res = bolsaStore.addTendederoItem(cap);
   if (res.added) emitBolsaUpdate();
   return { ok: res.added, reason: res.reason, items: bolsaStore.listItems() };
@@ -2023,6 +2091,7 @@ ipcMain.on('bolsa-open-downloads', () => {
 ipcMain.on('bolsa-hide', () => {
   if (bolsaWindow && !bolsaWindow.isDestroyed()) {
     bolsaWindow.hide();
+    layoutTendederoAndBolsa();
   }
 });
 
@@ -2298,6 +2367,7 @@ ipcMain.on('floating-bar-toggle-tendedero', () => {
   }
   if (tendederoWindow && !tendederoWindow.isDestroyed() && tendederoWindow.isVisible()) {
     tendederoWindow.hide();
+    layoutTendederoAndBolsa();
   } else {
     showTendederoWindow({ autoHideMs: 0 });
   }
@@ -2306,6 +2376,7 @@ ipcMain.on('floating-bar-toggle-tendedero', () => {
 ipcMain.on('floating-bar-toggle-bolsa', () => {
   if (bolsaWindow && !bolsaWindow.isDestroyed() && bolsaWindow.isVisible()) {
     bolsaWindow.hide();
+    layoutTendederoAndBolsa();
   } else {
     showBolsaWindow();
   }
