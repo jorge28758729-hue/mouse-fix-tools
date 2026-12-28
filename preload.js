@@ -79,6 +79,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   bolsaSaveConfig: (cfg) => ipcRenderer.invoke('bolsa-save-config', cfg),
   bolsaTestCloud: (cfg) => ipcRenderer.invoke('bolsa-test-cloud', cfg),
   bolsaSendCloud: () => ipcRenderer.invoke('bolsa-send-cloud'),
+  bolsaCancelCloud: () => ipcRenderer.invoke('bolsa-cancel-cloud'),
   bolsaDownloadCode: (code) => ipcRenderer.invoke('bolsa-download-code', code),
   bolsaRefreshPeers: () => ipcRenderer.invoke('bolsa-refresh-peers'),
   bolsaSendLan: (peerId) => ipcRenderer.invoke('bolsa-send-lan', peerId),

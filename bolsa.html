@@ -355,6 +355,7 @@
       </div>
       <div class="status-line" id="status-line">
         <span id="status-text">Listo</span>
+        <button class="btn btn-danger" id="btn-cancel-cloud" style="display:none;padding:2px 8px;font-size:10px;">Cancelar</button>
       </div>
     </div>
   </div>
@@ -369,6 +370,7 @@
     const statusTextEl = document.getElementById('status-text');
     const progressWrapEl = document.getElementById('progress-wrap');
     const progressFillEl = document.getElementById('progress-fill');
+    const cancelCloudBtn = document.getElementById('btn-cancel-cloud');
     const codeResultEl = document.getElementById('code-result');
     const codeValueEl = document.getElementById('code-value');
     const codeExpEl = document.getElementById('code-exp');
@@ -389,14 +391,16 @@
       statusLineEl.className = `status-line ${type}`.trim();
     }
 
-    function setProgress(percent) {
+    function setProgress(percent, allowCancel = false) {
       if (percent === null || percent === undefined) {
         progressWrapEl.classList.remove('active');
         progressFillEl.style.width = '0%';
+        cancelCloudBtn.style.display = 'none';
         return;
       }
       progressWrapEl.classList.add('active');
       progressFillEl.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+      if (allowCancel) cancelCloudBtn.style.display = 'inline-block';
     }
 
     function renderItems(items) {
@@ -552,6 +556,12 @@
       window.electronAPI.bolsaHide();
     });
 
+    cancelCloudBtn.addEventListener('click', async () => {
+      cancelCloudBtn.disabled = true;
+      setStatus('Cancelando transferencia...');
+      await window.electronAPI.bolsaCancelCloud();
+    });
+
     document.getElementById('btn-send-cloud').addEventListener('click', async () => {
       if (currentItems.length === 0) {
         setStatus('La Bolsa está vacía.', 'err');
@@ -559,12 +569,17 @@
       }
       const btn = document.getElementById('btn-send-cloud');
       btn.disabled = true;
+      cancelCloudBtn.disabled = false;
       setStatus('Subiendo a Google Drive...');
-      setProgress(5);
+      setProgress(2, true);
       const res = await window.electronAPI.bolsaSendCloud();
       btn.disabled = false;
       setProgress(null);
 
+      if (res.cancelled) {
+        setStatus('Subida cancelada.', 'err');
+        return;
+      }
       if (!res.ok) {
         setStatus(res.error || 'Error al subir a la nube.', 'err');
         return;
@@ -629,7 +644,11 @@
     window.electronAPI.onBolsaPeersUpdated(renderPeers);
     window.electronAPI.onBolsaProgress((p) => {
       if (typeof p?.percent === 'number') {
-        setProgress(p.percent);
+        setProgress(p.percent, p.phase === 'upload' || p.phase === 'download');
+        if (p.totalBytes > 0) {
+          const verb = p.phase === 'download' ? 'Descargando' : 'Subiendo';
+          setStatus(`${verb}... ${p.percent}% (${formatBytes(p.transferredBytes)} / ${formatBytes(p.totalBytes)})`);
+        }
       } else if (p?.state === 'waiting-accept') {
         setStatus(`Esperando que ${p.hostname} acepte...`);
       }

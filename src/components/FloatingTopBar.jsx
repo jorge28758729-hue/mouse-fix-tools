@@ -785,13 +785,16 @@ export default function FloatingTopBar() {
                     <motion.button
                       whileHover={hoverAnim}
                       animate={getClickAnimate('m-net')}
-                      onMouseEnter={(e) => showLabel(e, 'Monitor de Red')}
+                      onMouseEnter={(e) => showLabel(e, `Red · ↓ ${formatShortBps(metrics.downBps)} | ↑ ${formatShortBps(metrics.upBps)}`)}
                       onMouseLeave={hideLabel}
                       onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
-                      className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-sky-300 tabular-nums cursor-pointer"
+                      className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1.5 font-bold tabular-nums cursor-pointer"
                     >
-                      <Wifi size={12} />
-                      <span>↓{formatShortBps(metrics.downBps)}</span>
+                      <Wifi size={12} className="text-sky-300 shrink-0" />
+                      <div className="flex flex-col leading-tight text-[9px] text-left">
+                        <span className="text-sky-300">↓{formatShortBps(metrics.downBps)}</span>
+                        <span className="text-emerald-300">↑{formatShortBps(metrics.upBps)}</span>
+                      </div>
                     </motion.button>
                   )
                 )}

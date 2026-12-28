@@ -83,6 +83,7 @@ const bolsaStore = createBolsaStore();
 const bolsaCloud = createBolsaCloudService();
 const pendingBolsaOffers = new Map();
 let draggedTendederoId = null;
+let activeCloudAbortController = null;
 
 function getBolsaConfigPath() {
   return path.join(app.getPath('userData'), 'bolsa-config.json');
@@ -2025,8 +2026,13 @@ ipcMain.handle('bolsa-send-cloud', async () => {
   const items = bolsaStore.listItems();
   if (items.length === 0) return { ok: false, error: 'La Bolsa está vacía.' };
   const cfg = loadBolsaConfig();
+  if (activeCloudAbortController) {
+    try { activeCloudAbortController.abort(); } catch {}
+  }
+  activeCloudAbortController = new AbortController();
   try {
     const result = await bolsaCloud.uploadItems(cfg, items, {
+      signal: activeCloudAbortController.signal,
       onProgress: (p) => {
         if (bolsaWindow && !bolsaWindow.isDestroyed()) {
           bolsaWindow.webContents.send('bolsa-progress', p);
@@ -2037,14 +2043,32 @@ ipcMain.handle('bolsa-send-cloud', async () => {
     bolsaCloud.purgeExpired(cfg).catch(() => {});
     return { ok: true, ...result };
   } catch (err) {
+    if (err && (err.code === 'CANCELLED' || err.name === 'AbortError')) {
+      return { ok: false, cancelled: true, error: 'Subida cancelada.' };
+    }
     return { ok: false, error: err.message || 'Error al subir a la nube' };
+  } finally {
+    activeCloudAbortController = null;
   }
+});
+
+ipcMain.handle('bolsa-cancel-cloud', () => {
+  if (activeCloudAbortController) {
+    try { activeCloudAbortController.abort(); } catch {}
+    return { ok: true };
+  }
+  return { ok: false };
 });
 
 ipcMain.handle('bolsa-download-code', async (event, rawCode) => {
   const cfg = loadBolsaConfig();
+  if (activeCloudAbortController) {
+    try { activeCloudAbortController.abort(); } catch {}
+  }
+  activeCloudAbortController = new AbortController();
   try {
     const res = await bolsaCloud.downloadByCode(cfg, rawCode, {
+      signal: activeCloudAbortController.signal,
       downloadsDir: app.getPath('downloads'),
       onProgress: (p) => {
         if (bolsaWindow && !bolsaWindow.isDestroyed()) {
@@ -2056,7 +2080,12 @@ ipcMain.handle('bolsa-download-code', async (event, rawCode) => {
     });
     return { ok: true, ...res };
   } catch (err) {
+    if (err && (err.code === 'CANCELLED' || err.name === 'AbortError')) {
+      return { ok: false, cancelled: true, error: 'Descarga cancelada.' };
+    }
     return { ok: false, error: err.message || 'Error al descargar código', code: err.code };
+  } finally {
+    activeCloudAbortController = null;
   }
 });
 
