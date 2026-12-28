@@ -25,6 +25,8 @@
       "preload.js",
       "wallpaper.html",
       "tendedero.html",
+      "bolsa.html",
+      "bolsa-notify.html",
       "tooltip.html",
       "preview.html",
       "mousefix.png",
@@ -51,6 +53,7 @@
     "lucide-react": "^1.7.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
+    "ssh2-sftp-client": "^13.0.1",
     "tailwind-merge": "^3.5.0"
   },
   "devDependencies": {
