@@ -12,12 +12,17 @@
     "test": "node --test tests/*.test.js",
     "build": "vite build",
     "dist": "npm run build && electron-builder --win",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac",
     "lint": "eslint .",
     "preview": "vite preview"
   },
   "build": {
     "appId": "com.nova.mousefix",
     "productName": "MOUSE FIX",
+    "directories": {
+      "output": "release"
+    },
     "files": [
       "dist/**/*",
       "lib/**/*",
@@ -43,6 +48,32 @@
       "target": [
         "nsis",
         "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "icon": "icon.icns",
+      "category": "public.app-category.utilities",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ]
     }
   },
