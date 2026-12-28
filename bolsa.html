@@ -599,10 +599,14 @@
         setStatus(res.error || 'No se pudo descargar.', 'err');
         return;
       }
-      setStatus(
-        `Descargado: ${res.downloadedFiles.length} archivo(s) en Descargas · ${res.tendederoCount} al portapapeles`,
-        'ok'
-      );
+      const parts = [];
+      if (res.downloadedFiles.length > 0) {
+        parts.push(`${res.downloadedFiles.length} archivo(s) en Descargas`);
+      }
+      if (res.tendederoCount > 0) {
+        parts.push(`${res.tendederoCount} recorte(s) copiado(s) al portapapeles (Ctrl+V)`);
+      }
+      setStatus(parts.length > 0 ? `Listo: ${parts.join(' · ')}` : 'Descarga completada.', 'ok');
       input.value = '';
     });
 

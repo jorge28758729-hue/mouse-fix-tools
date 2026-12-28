@@ -2019,6 +2019,8 @@ ipcMain.handle('bolsa-send-cloud', async () => {
         }
       },
     });
+    // Purge expired folders in background without blocking the UI
+    bolsaCloud.purgeExpired(cfg).catch(() => {});
     return { ok: true, ...result };
   } catch (err) {
     return { ok: false, error: err.message || 'Error al subir a la nube' };

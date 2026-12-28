@@ -39,6 +39,10 @@ function createMockSftp() {
           dirs.add(cur);
         }
       } else {
+        const parent = p.slice(0, p.lastIndexOf('/')) || '/';
+        if (!dirs.has(parent)) {
+          throw new Error(`Parent directory does not exist: ${parent}`);
+        }
         dirs.add(p);
       }
     },
