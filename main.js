@@ -186,6 +186,10 @@ function loadConfig(forceReload = false) {
       position: 'top',
       tendederoPosition: 'top',
       showStartButton: true,
+      showFavorites: true,
+      showOpenWindows: true,
+      webShowFavorites: true,
+      webShowOpenWindows: true,
       hoverAnimation: 'levitate',
       clickAnimation: 'fireworks',
       opacity: 0.82,
@@ -2462,10 +2466,17 @@ async function getRemoteDeckState() {
     seen.add(name.toLowerCase());
     rawApps.push({ name, path: appPath, icon: item?.icon || '' });
   };
-  (cfg.floatingBar?.favorites || []).forEach(pushApp);
-  (openWindowsCache || []).forEach((w) =>
-    pushApp({ name: w.processName || w.title || w.name, path: w.exe || w.path || '', icon: w.icon || '' })
-  );
+  const fb = cfg.floatingBar || {};
+  const showWebFavs = fb.webShowFavorites !== false;
+  const showWebOpen = fb.webShowOpenWindows !== false;
+  if (showWebFavs) {
+    (fb.favorites || []).forEach(pushApp);
+  }
+  if (showWebOpen) {
+    (openWindowsCache || []).forEach((w) =>
+      pushApp({ name: w.processName || w.title || w.name, path: w.exe || w.path || '', icon: w.icon || '' })
+    );
+  }
 
   const dockApps = await Promise.all(
     rawApps.slice(0, 16).map(async (item) => {
@@ -2505,6 +2516,7 @@ async function getRemoteDeckState() {
     weather: weatherSummary,
     reminders: cfg.reminders || [],
     countdown: getCountdownSnapshot(),
+    dockEnabled: showWebFavs || showWebOpen,
     dockApps,
     tendedero: captures,
     zabbix: zabbixService.getState(),
@@ -2674,7 +2686,15 @@ function initZabbixService() {
 ipcMain.handle('zabbix-get-state', () => zabbixService.getState());
 ipcMain.handle('zabbix-get-config', () => {
   const z = loadConfig().zabbix || {};
-  return { enabled: Boolean(z.enabled), url: z.url || '', username: z.username || '', hasPassword: Boolean(z.password), pollIntervalSec: z.pollIntervalSec || 30, allowInsecureTls: Boolean(z.allowInsecureTls) };
+  return {
+    enabled: Boolean(z.enabled),
+    url: z.url || '',
+    username: z.username || '',
+    hasPassword: Boolean(z.password),
+    pollIntervalSec: z.pollIntervalSec || 30,
+    allowInsecureTls: Boolean(z.allowInsecureTls),
+    keywordFilter: z.keywordFilter || '',
+  };
 });
 ipcMain.handle('zabbix-save-config', async (event, nextZ = {}) => {
   const prevZ = loadConfig().zabbix || {};
@@ -2685,6 +2705,7 @@ ipcMain.handle('zabbix-save-config', async (event, nextZ = {}) => {
     password: typeof nextZ.password === 'string' && nextZ.password.length > 0 ? nextZ.password : prevZ.password || '',
     pollIntervalSec: Number(nextZ.pollIntervalSec) || 30,
     allowInsecureTls: Boolean(nextZ.allowInsecureTls),
+    keywordFilter: String(nextZ.keywordFilter || '').trim(),
   };
   saveConfig({ zabbix: merged });
   zabbixService.configure(merged);

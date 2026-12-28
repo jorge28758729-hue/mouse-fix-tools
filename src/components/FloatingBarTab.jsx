@@ -57,6 +57,7 @@ export default function FloatingBarTab({ config, onUpdate }) {
     hasPassword: false,
     pollIntervalSec: 30,
     allowInsecureTls: false,
+    keywordFilter: '',
   });
   const [zabbixFeedback, setZabbixFeedback] = useState('');
   const [ottCfg, setOttCfg] = useState({
@@ -192,6 +193,18 @@ export default function FloatingBarTab({ config, onUpdate }) {
             }`}
           >
             {config?.showStartButton !== false ? 'Sí' : 'No'}
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-white/75 font-semibold">Mostrar Aplicaciones Abiertas en la Barra</span>
+          <button
+            onClick={() => onUpdate({ showOpenWindows: config?.showOpenWindows === false })}
+            className={`px-3 py-1 rounded-lg text-xs font-bold ${
+              config?.showOpenWindows !== false ? 'bg-cyan-500 text-black' : 'bg-white/10 text-white/50'
+            }`}
+          >
+            {config?.showOpenWindows !== false ? 'Sí' : 'No'}
           </button>
         </div>
 
@@ -402,6 +415,31 @@ export default function FloatingBarTab({ config, onUpdate }) {
           </button>
         </div>
 
+        <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/5">
+          <div className="flex items-center justify-between bg-white/5 border border-white/10 rounded-2xl px-3 py-2">
+            <span className="text-xs text-white/75 font-semibold">Apps Favoritas en Web</span>
+            <button
+              onClick={() => onUpdate({ webShowFavorites: config?.webShowFavorites === false })}
+              className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                config?.webShowFavorites !== false ? 'bg-emerald-500 text-black' : 'bg-white/10 text-white/50'
+              }`}
+            >
+              {config?.webShowFavorites !== false ? 'Sí' : 'No'}
+            </button>
+          </div>
+          <div className="flex items-center justify-between bg-white/5 border border-white/10 rounded-2xl px-3 py-2">
+            <span className="text-xs text-white/75 font-semibold">Apps Abiertas en Web</span>
+            <button
+              onClick={() => onUpdate({ webShowOpenWindows: config?.webShowOpenWindows === false })}
+              className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                config?.webShowOpenWindows !== false ? 'bg-emerald-500 text-black' : 'bg-white/10 text-white/50'
+              }`}
+            >
+              {config?.webShowOpenWindows !== false ? 'Sí' : 'No'}
+            </button>
+          </div>
+        </div>
+
         {remoteStatus?.running && (
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/5">
             <div className="bg-white/5 border border-white/10 rounded-2xl p-3 space-y-1">
@@ -499,6 +537,14 @@ export default function FloatingBarTab({ config, onUpdate }) {
             className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
           />
         </div>
+
+        <input
+          type="text"
+          value={zabbixCfg.keywordFilter || ''}
+          onChange={(e) => setZabbixCfg({ ...zabbixCfg, keywordFilter: e.target.value })}
+          placeholder="Filtrar alarmas por palabras clave (ej: TV, FLOR) — vacío = todas"
+          className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
+        />
 
         <div className="flex items-center justify-between gap-2">
           <label className="flex items-center gap-2 text-xs text-white/60 cursor-pointer">
@@ -754,7 +800,17 @@ export default function FloatingBarTab({ config, onUpdate }) {
 
       {/* Aplicaciones Favoritas */}
       <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-3">
-        <h4 className="text-sm font-bold">Aplicaciones Favoritas en la Barra</h4>
+        <div className="flex items-center justify-between">
+          <h4 className="text-sm font-bold">Aplicaciones Favoritas en la Barra</h4>
+          <button
+            onClick={() => onUpdate({ showFavorites: config?.showFavorites === false })}
+            className={`px-3 py-1 rounded-lg text-xs font-bold ${
+              config?.showFavorites !== false ? 'bg-cyan-500 text-black' : 'bg-white/10 text-white/50'
+            }`}
+          >
+            {config?.showFavorites !== false ? 'Activas' : 'Ocultas'}
+          </button>
+        </div>
         <div className="flex flex-wrap gap-2">
           {favorites.map((fav) => (
             <div

@@ -205,6 +205,8 @@ export default function FloatingTopBar() {
   const [config, setConfig] = useState({
     position: 'top',
     showStartButton: true,
+    showFavorites: true,
+    showOpenWindows: true,
     hoverAnimation: 'levitate',
     clickAnimation: 'fireworks',
     opacity: 0.82,
@@ -383,7 +385,7 @@ export default function FloatingTopBar() {
 
   useEffect(() => {
     updateScrollIndicators();
-  }, [openWindows, config.favorites, isVertical]);
+  }, [openWindows, config.favorites, config.showFavorites, config.showOpenWindows, isVertical]);
 
   const startAutoScrollLoop = () => {
     if (scrollRafRef.current) return;
@@ -575,7 +577,7 @@ export default function FloatingTopBar() {
           )}
 
           {/* Favorite Apps (Real Icons, name on hover) */}
-          {(config.favorites || []).length > 0 && (
+          {config.showFavorites !== false && (config.favorites || []).length > 0 && (
             <>
               <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
               {(config.favorites || []).map((fav) => (
@@ -610,7 +612,7 @@ export default function FloatingTopBar() {
           )}
 
           {/* Open Windows (Real Icons, name on hover) */}
-          {openWindows.length > 0 && (
+          {config.showOpenWindows !== false && openWindows.length > 0 && (
             <>
               <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
               {openWindows.map((win, idx) => {

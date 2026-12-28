@@ -746,10 +746,36 @@
     }).catch(() => {});
   }
 
-  document.getElementById('btn-virtual-screen').addEventListener('click', () => {
+  document.getElementById('btn-virtual-screen').addEventListener('click', async () => {
+    const btnVirtual = document.getElementById('btn-virtual-screen');
+    const vStatus = document.getElementById('virtual-screen-status');
     const resolution = document.getElementById('screen-resolution')?.value || '1024x600';
     const mirrorMain = document.getElementById('screen-mode')?.value === 'mirror';
-    sendAction('virtual-screen-toggle', { resolution, mirrorMain }, () => fetchState());
+    if (btnVirtual) {
+      btnVirtual.disabled = true;
+      btnVirtual.textContent = 'Procesando...';
+    }
+    if (vStatus) vStatus.textContent = 'Conectando pantalla...';
+    try {
+      const { status, data } = await apiJson('POST', '/api/action', {
+        action: 'virtual-screen-toggle',
+        payload: { resolution, mirrorMain },
+      });
+      if (status === 401) {
+        showLoginView('Sesión expirada');
+        return;
+      }
+      if (status >= 200 && status < 300 && data?.ok !== false) {
+        showToast(data?.message || 'Listo');
+        await fetchState();
+      } else {
+        const errMsg = data?.error || 'Error al activar pantalla';
+        showToast(errMsg);
+        if (vStatus) vStatus.textContent = `Error: ${errMsg}`;
+      }
+    } finally {
+      if (btnVirtual) btnVirtual.disabled = false;
+    }
   });
   document.getElementById('btn-open-screen-view').addEventListener('click', openScreenOverlay);
   document.getElementById('btn-screen-close').addEventListener('click', (e) => {
@@ -881,7 +907,13 @@
     monTabBtn?.classList.toggle('tab-alert', hasPingAlert || hasZabbixAlert || hasOttAlert || hasGmailAlert);
 
     // Floating Liquid Glass Dock (Barra de Tareas con Iconos Reales + Efectos)
-    if (dockApps.length === 0) {
+    const dockEnabled = state.dockEnabled !== false;
+    if (dockWrapperEl) {
+      dockWrapperEl.classList.toggle('hidden', !dockEnabled);
+    }
+    if (!dockEnabled) {
+      floatingDockEl.innerHTML = '';
+    } else if (dockApps.length === 0) {
       floatingDockEl.innerHTML = '<div class="empty-state">Sin aplicaciones abiertas o fijadas</div>';
     } else {
       floatingDockEl.innerHTML = dockApps.map((app) => {
@@ -1008,7 +1040,7 @@
       btnVirtual.textContent = 'Activar Pantalla';
       btnVirtual.className = 'deck-btn deck-btn-cyan full-btn';
       btnOpenScreen.className = 'deck-btn deck-btn-emerald full-btn hidden';
-      vStatus.textContent = 'Inactivo';
+      vStatus.textContent = vdisp.lastError ? `Error: ${vdisp.lastError}` : 'Inactivo';
       previewBox.classList.add('hidden');
       if (streamActiveUrl) {
         streamActiveUrl = '';
