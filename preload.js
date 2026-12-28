@@ -69,6 +69,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openMainWindow: () => ipcRenderer.send('floating-bar-open-main'),
   showBarTooltip: (payload) => ipcRenderer.send('bar-show-tooltip', payload),
   hideBarTooltip: () => ipcRenderer.send('bar-hide-tooltip'),
+  showWindowPreview: (payload) => ipcRenderer.send('bar-show-window-preview', payload),
+  hideWindowPreview: () => ipcRenderer.send('bar-hide-window-preview'),
+  onPreviewData: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('preview-data', subscription);
+    return () => ipcRenderer.removeListener('preview-data', subscription);
+  },
   trimChromeRam: () => ipcRenderer.invoke('trim-chrome-ram'),
   trimProcessRam: (payload) => ipcRenderer.invoke('trim-process-ram', payload),
   onFloatingBarConfig: (callback) => {
@@ -121,11 +128,31 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveZabbixConfig: (cfg) => ipcRenderer.invoke('zabbix-save-config', cfg),
   testZabbixConnection: (cfg) => ipcRenderer.invoke('zabbix-test-connection', cfg),
   refreshZabbix: () => ipcRenderer.invoke('zabbix-refresh'),
+  dismissZabbixProblem: (eventid) => ipcRenderer.invoke('zabbix-dismiss', eventid),
+  restoreZabbixProblems: () => ipcRenderer.invoke('zabbix-restore'),
   onZabbixUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('zabbix-update', subscription);
     return () => ipcRenderer.removeListener('zabbix-update', subscription);
   },
+  getControlOttState: () => ipcRenderer.invoke('control-ott-get-state'),
+  getControlOttConfig: () => ipcRenderer.invoke('control-ott-get-config'),
+  saveControlOttConfig: (cfg) => ipcRenderer.invoke('control-ott-save-config', cfg),
+  testControlOttConnection: (cfg) => ipcRenderer.invoke('control-ott-test-connection', cfg),
+  refreshControlOtt: () => ipcRenderer.invoke('control-ott-refresh'),
+  dismissControlOttProblem: (incidentKey) => ipcRenderer.invoke('control-ott-dismiss', incidentKey),
+  restoreControlOttProblems: () => ipcRenderer.invoke('control-ott-restore'),
+  onControlOttUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('control-ott-update', subscription);
+    return () => ipcRenderer.removeListener('control-ott-update', subscription);
+  },
+  openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
+  getWifiStatus: () => ipcRenderer.invoke('wifi-get-status'),
+  scanWifiNetworks: () => ipcRenderer.invoke('wifi-scan'),
+  connectWifi: (payload) => ipcRenderer.invoke('wifi-connect', payload),
+  disconnectWifi: () => ipcRenderer.invoke('wifi-disconnect'),
+  openWindowsWifiSettings: () => ipcRenderer.invoke('wifi-open-settings'),
   onCountdownUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('countdown-update', subscription);

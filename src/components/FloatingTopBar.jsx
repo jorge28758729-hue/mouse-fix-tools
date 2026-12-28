@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow, Activity, Settings } from 'lucide-react';
+import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow, Activity, Settings, Tv } from 'lucide-react';
 import ClockWidget from './ClockWidget';
 
 const HOVER_VARIANTS = {
@@ -163,6 +163,37 @@ function WhatsAppSvg() {
   );
 }
 
+function playTvAlertSound() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const tones = [
+      { freq: 880, start: 0, dur: 0.14 },
+      { freq: 660, start: 0.17, dur: 0.18 },
+    ];
+    tones.forEach(({ freq, start, dur }) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + start);
+      gain.gain.setValueAtTime(0.001, now + start);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + start);
+      osc.stop(now + start + dur + 0.02);
+    });
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 600);
+  } catch {
+    // Ignore audio errors
+  }
+}
+
 function formatShortBps(bps) {
   const v = Number(bps) || 0;
   if (v < 1024) return `${Math.round(v)}B`;
@@ -190,6 +221,7 @@ export default function FloatingTopBar() {
   const [weather, setWeather] = useState(null);
   const [pingState, setPingState] = useState(null);
   const [zabbixState, setZabbixState] = useState(null);
+  const [controlOttState, setControlOttState] = useState(null);
   const [clickedId, setClickedId] = useState('');
   const [hoveredLabel, setHoveredLabel] = useState(null); // { text, x, y }
   const [scrollIndicators, setScrollIndicators] = useState({ prev: false, next: false });
@@ -198,6 +230,11 @@ export default function FloatingTopBar() {
   const scrollRef = useRef(null);
   const scrollVelRef = useRef(0);
   const scrollRafRef = useRef(null);
+  const previewTimerRef = useRef(null);
+  const prevOttKeysRef = useRef(new Set());
+  const ottInitializedRef = useRef(false);
+  const prevZabbixIdsRef = useRef(new Set());
+  const zabbixInitializedRef = useRef(false);
 
   const isVertical = config.position === 'left' || config.position === 'right';
 
@@ -244,7 +281,18 @@ export default function FloatingTopBar() {
       if (p) setPingState(p);
     });
     window.electronAPI?.getZabbixState?.().then((z) => {
-      if (z) setZabbixState(z);
+      if (z) {
+        setZabbixState(z);
+        prevZabbixIdsRef.current = new Set((z.problems || []).map((p) => String(p.eventid)));
+        zabbixInitializedRef.current = true;
+      }
+    });
+    window.electronAPI?.getControlOttState?.().then((ott) => {
+      if (ott) {
+        setControlOttState(ott);
+        prevOttKeysRef.current = new Set((ott.failures || []).map((f) => f.incidentKey));
+        ottInitializedRef.current = true;
+      }
     });
 
     const offCfg = window.electronAPI?.onFloatingBarConfig?.((cfg) => {
@@ -268,12 +316,36 @@ export default function FloatingTopBar() {
       if (p) setPingState(p);
     });
     const offZabbix = window.electronAPI?.onZabbixUpdate?.((z) => {
-      if (z) setZabbixState(z);
+      if (!z) return;
+      setZabbixState(z);
+      const nextIds = new Set((z.problems || []).map((p) => String(p.eventid)));
+      if (zabbixInitializedRef.current && z.enabled) {
+        const hasNewProblem = Array.from(nextIds).some((id) => !prevZabbixIdsRef.current.has(id));
+        if (hasNewProblem) {
+          playTvAlertSound();
+        }
+      }
+      prevZabbixIdsRef.current = nextIds;
+      zabbixInitializedRef.current = true;
+    });
+    const offOtt = window.electronAPI?.onControlOttUpdate?.((ott) => {
+      if (!ott) return;
+      setControlOttState(ott);
+      const nextKeys = new Set((ott.failures || []).map((f) => f.incidentKey));
+      if (ottInitializedRef.current && ott.enabled !== false && ott.soundEnabled !== false) {
+        const hasNewFailure = Array.from(nextKeys).some((k) => !prevOttKeysRef.current.has(k));
+        if (hasNewFailure) {
+          playTvAlertSound();
+        }
+      }
+      prevOttKeysRef.current = nextKeys;
+      ottInitializedRef.current = true;
     });
 
     return () => {
       window.removeEventListener('resize', syncCanvas);
       if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
       if (offCfg) offCfg();
       if (offWins) offWins();
       if (offMetrics) offMetrics();
@@ -281,6 +353,7 @@ export default function FloatingTopBar() {
       if (offWeather) offWeather();
       if (offPing) offPing();
       if (offZabbix) offZabbix();
+      if (offOtt) offOtt();
     };
   }, []);
 
@@ -327,6 +400,11 @@ export default function FloatingTopBar() {
   const handleBarMouseLeave = () => {
     scrollVelRef.current = 0;
     window.electronAPI?.hideBarTooltip?.();
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    window.electronAPI?.hideWindowPreview?.();
   };
 
   const showLabel = (e, text) => {
@@ -341,6 +419,40 @@ export default function FloatingTopBar() {
 
   const hideLabel = () => {
     window.electronAPI?.hideBarTooltip?.();
+  };
+
+  const showWindowPreview = (e, win) => {
+    if (!win) return;
+    if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const screenX = window.screenX + rect.left + rect.width / 2;
+    const screenY = config.position === 'bottom'
+      ? window.screenY + rect.top
+      : config.position === 'right'
+      ? window.screenY + rect.top + rect.height / 2
+      : config.position === 'left'
+      ? window.screenY + rect.top + rect.height / 2
+      : window.screenY + rect.bottom;
+    const payload = {
+      hwnd: win.hwnd,
+      title: win.title,
+      proc: win.proc,
+      icon: win.icon || null,
+      screenX: config.position === 'left' ? window.screenX + rect.right : config.position === 'right' ? window.screenX + rect.left : screenX,
+      screenY,
+    };
+    previewTimerRef.current = setTimeout(() => {
+      previewTimerRef.current = null;
+      window.electronAPI?.showWindowPreview?.(payload);
+    }, 180);
+  };
+
+  const hideWindowPreview = () => {
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    window.electronAPI?.hideWindowPreview?.();
   };
 
   const triggerClickAnim = (id, event, actionFn) => {
@@ -384,7 +496,7 @@ export default function FloatingTopBar() {
           borderColor: 'rgba(255,255,255,0.16)',
         }}
         className={`relative backdrop-blur-2xl border shadow-[0_14px_40px_rgba(0,0,0,0.55)] rounded-2xl p-1.5 flex items-center ${
-          isVertical ? 'flex-col max-h-[94vh]' : 'flex-row max-w-[96vw]'
+          isVertical ? 'flex-col max-h-[96vh]' : 'flex-row max-w-[98vw]'
         }`}
       >
         {/* Delicate edge overflow indicator lines */}
@@ -411,7 +523,7 @@ export default function FloatingTopBar() {
           onMouseMove={handleBarMouseMove}
           onMouseLeave={handleBarMouseLeave}
           className={`no-scrollbar flex-1 min-w-0 flex items-center gap-2 px-1 py-0.5 ${
-            isVertical ? 'flex-col overflow-y-auto max-h-[74vh]' : 'flex-row overflow-x-auto max-w-[78vw]'
+            isVertical ? 'flex-col overflow-y-auto max-h-[84vh]' : 'flex-row overflow-x-auto max-w-[90vw]'
           }`}
         >
           {/* Optional Windows Start Button */}
@@ -487,23 +599,15 @@ export default function FloatingTopBar() {
                   key={win.hwnd}
                   whileHover={hoverAnim}
                   animate={getClickAnimate(`win-${win.hwnd}`)}
-                  onMouseEnter={(e) =>
-                    showLabel(
-                      e,
-                      badge
-                        ? `${win.proc} (${badge.profileName}) — ${win.title}`
-                        : win.proc
-                        ? `${win.proc} — ${win.title}`
-                        : win.title
-                    )
-                  }
-                  onMouseLeave={hideLabel}
-                  onClick={(e) =>
-                    triggerClickAnim(`win-${win.hwnd}`, e, () => window.electronAPI?.focusOpenWindow?.(win.hwnd))
-                  }
+                  onMouseEnter={(e) => showWindowPreview(e, win)}
+                  onMouseLeave={hideWindowPreview}
+                  onClick={(e) => {
+                    hideWindowPreview();
+                    triggerClickAnim(`win-${win.hwnd}`, e, () => window.electronAPI?.focusOpenWindow?.(win.hwnd));
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault();
-                    hideLabel();
+                    hideWindowPreview();
                     window.electronAPI?.openBarContextMenu?.({
                       kind: 'window',
                       hwnd: win.hwnd,
@@ -669,6 +773,35 @@ export default function FloatingTopBar() {
                   >
                     <Activity size={12} />
                     <span>{zabbixState.hasAlert ? `ZBX ${zabbixState.totalProblems}` : 'ZBX'}</span>
+                  </motion.button>
+                )}
+
+                {controlOttState?.enabled !== false && (
+                  <motion.button
+                    whileHover={hoverAnim}
+                    animate={getClickAnimate('m-tv')}
+                    onMouseEnter={(e) =>
+                      showLabel(
+                        e,
+                        controlOttState?.hasAlert
+                          ? `Control_OTT: ${controlOttState.totalProblems} falla(s) activa(s)`
+                          : controlOttState?.lastError
+                          ? `Control_OTT Error: ${controlOttState.lastError}`
+                          : 'Control_OTT (TV): Sin fallas'
+                      )
+                    }
+                    onMouseLeave={hideLabel}
+                    onClick={(e) => triggerClickAnim('m-tv', e, () => window.electronAPI?.openMonitorPopover?.('tv'))}
+                    className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
+                      controlOttState?.hasAlert
+                        ? 'bg-rose-500/30 border-rose-400/80 text-rose-100 animate-pulse'
+                        : controlOttState?.lastError
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                        : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                    }`}
+                  >
+                    <Tv size={12} />
+                    <span>{controlOttState?.hasAlert ? `TV ${controlOttState.totalProblems}` : 'TV'}</span>
                   </motion.button>
                 )}
 

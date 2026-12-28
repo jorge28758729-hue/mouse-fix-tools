@@ -93,22 +93,22 @@
           </div>
 
           <div class="metrics-grid">
-            <div class="glass-card metric-card">
+            <div id="metric-card-cpu" class="glass-card metric-card clickable">
               <div class="metric-label">CPU</div>
               <div id="metric-cpu" class="metric-value text-cyan">0%</div>
               <div class="progress-track"><div id="bar-cpu" class="progress-fill bg-cyan" style="width:0%"></div></div>
             </div>
-            <div class="glass-card metric-card">
+            <div id="metric-card-ram" class="glass-card metric-card clickable">
               <div class="metric-label">RAM</div>
               <div id="metric-ram" class="metric-value text-violet">0%</div>
               <div class="progress-track"><div id="bar-ram" class="progress-fill bg-violet" style="width:0%"></div></div>
             </div>
-            <div class="glass-card metric-card">
+            <div id="metric-card-battery" class="glass-card metric-card clickable">
               <div class="metric-label">Bater&iacute;a</div>
               <div id="metric-battery" class="metric-value text-emerald">100%</div>
               <div id="metric-battery-sub" class="metric-sub">--</div>
             </div>
-            <div class="glass-card metric-card">
+            <div id="metric-card-net" class="glass-card metric-card clickable">
               <div class="metric-label">Red</div>
               <div id="metric-net-down" class="metric-net text-cyan">&#8595; 0 B/s</div>
               <div id="metric-net-up" class="metric-net text-emerald">&#8593; 0 B/s</div>
@@ -119,7 +119,7 @@
         <!-- Col 2: Ping + Zabbix + Quick Macros -->
         <div class="bento-col">
           <div class="summary-grid">
-            <div id="summary-ping-card" class="glass-card summary-card">
+            <div id="summary-ping-card" class="glass-card summary-card clickable">
               <div class="summary-header">
                 <span class="summary-title">Ping Monitor</span>
                 <span id="summary-ping-badge" class="status-dot dot-ok"></span>
@@ -127,13 +127,21 @@
               <div id="summary-ping-main" class="summary-main">Sin destinos</div>
               <div id="summary-ping-sub" class="summary-sub">0 activos</div>
             </div>
-            <div id="summary-zabbix-card" class="glass-card summary-card">
+            <div id="summary-zabbix-card" class="glass-card summary-card clickable">
               <div class="summary-header">
                 <span class="summary-title">Zabbix</span>
                 <span id="summary-zabbix-badge" class="status-dot dot-muted"></span>
               </div>
               <div id="summary-zabbix-main" class="summary-main">Sin alertas</div>
               <div id="summary-zabbix-sub" class="summary-sub">Esperando datos</div>
+            </div>
+            <div id="summary-ott-card" class="glass-card summary-card clickable">
+              <div class="summary-header">
+                <span class="summary-title">Control_OTT (TV)</span>
+                <span id="summary-ott-badge" class="status-dot dot-muted"></span>
+              </div>
+              <div id="summary-ott-main" class="summary-main">Sin fallas</div>
+              <div id="summary-ott-sub" class="summary-sub">Esperando datos</div>
             </div>
           </div>
 
@@ -236,9 +244,22 @@
         </div>
 
         <div class="glass-card">
-          <div class="section-title">Alarmas Zabbix</div>
+          <div class="summary-header" style="margin-bottom:8px;">
+            <div class="section-title" style="margin-bottom:0">Alarmas Zabbix</div>
+            <button type="button" id="btn-zbx-restore" class="mini-btn hidden">Restaurar</button>
+          </div>
           <div id="zabbix-list" class="monitor-list">
             <div class="empty-state">Sin problemas activos</div>
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div class="summary-header" style="margin-bottom:8px;">
+            <div class="section-title" style="margin-bottom:0">Control_OTT &middot; Fallas Activas</div>
+            <button type="button" id="btn-ott-restore" class="mini-btn hidden">Restaurar</button>
+          </div>
+          <div id="ott-list" class="monitor-list">
+            <div class="empty-state">Sin fallas activas</div>
           </div>
         </div>
 
@@ -284,6 +305,22 @@
           <button type="button" id="btn-tm-close" class="mini-btn mini-btn-rose">Cerrar</button>
         </div>
         <div id="tm-grid" class="tm-grid"></div>
+      </div>
+    </div>
+
+    <!-- MONITOR DETAIL MODAL (CPU / RAM / RED & WI-FI / BATERIA) -->
+    <div id="monitor-modal" class="modal-backdrop hidden">
+      <div class="glass-card weather-modal-card">
+        <div class="modal-header">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="mini-btn" data-mm-tab="cpu">CPU</button>
+            <button type="button" class="mini-btn" data-mm-tab="ram">RAM</button>
+            <button type="button" class="mini-btn" data-mm-tab="net">Red / Wi-Fi</button>
+            <button type="button" class="mini-btn" data-mm-tab="battery">Bater&iacute;a</button>
+          </div>
+          <button type="button" id="btn-mm-close" class="mini-btn mini-btn-rose">Cerrar</button>
+        </div>
+        <div id="mm-body" style="overflow-y:auto; max-height:66vh; display:flex; flex-direction:column; gap:10px;"></div>
       </div>
     </div>
 

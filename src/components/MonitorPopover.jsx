@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Cpu, MemoryStick, Wifi, Search, X, Lock, Skull, Zap, ArrowDown, ArrowUp, RefreshCw, Activity,
-  Battery, BatteryCharging, Plug, HeartPulse, RotateCw, HardDrive, ExternalLink, AlertTriangle, Play, Square
+  Battery, BatteryCharging, Plug, HeartPulse, RotateCw, HardDrive, ExternalLink, AlertTriangle, Play, Square, Tv, RotateCcw
 } from 'lucide-react';
 
 function formatSpeed(bps) {
@@ -463,6 +463,16 @@ const MonitorPopover = () => {
   const [pingError, setPingError] = useState('');
   const [zabbixState, setZabbixState] = useState(null);
   const [zabbixRefreshing, setZabbixRefreshing] = useState(false);
+  const [controlOttState, setControlOttState] = useState(null);
+  const [ottRefreshing, setOttRefreshing] = useState(false);
+  const [wifiStatus, setWifiStatus] = useState(null);
+  const [wifiNetworks, setWifiNetworks] = useState([]);
+  const [wifiOpen, setWifiOpen] = useState(false);
+  const [wifiScanning, setWifiScanning] = useState(false);
+  const [wifiConnectingSsid, setWifiConnectingSsid] = useState('');
+  const [wifiPromptSsid, setWifiPromptSsid] = useState('');
+  const [wifiPassword, setWifiPassword] = useState('');
+  const [wifiMessage, setWifiMessage] = useState('');
   const [metrics, setMetrics] = useState({
     downBps: 0,
     upBps: 0,
@@ -522,7 +532,7 @@ const MonitorPopover = () => {
     });
 
     const offTab = window.electronAPI.onPopoverTab((nextTab) => {
-      if (['cpu', 'ram', 'net', 'battery'].includes(nextTab)) {
+      if (['cpu', 'ram', 'net', 'battery', 'zabbix', 'tv'].includes(nextTab)) {
         setTab(nextTab);
         setConfirmForcePid(null);
         setFeedback(null);
@@ -544,12 +554,22 @@ const MonitorPopover = () => {
     const offZabbix = window.electronAPI.onZabbixUpdate?.((z) => {
       if (z) setZabbixState(z);
     });
+    window.electronAPI.getControlOttState?.().then((ott) => {
+      if (ott) setControlOttState(ott);
+    });
+    const offOtt = window.electronAPI.onControlOttUpdate?.((ott) => {
+      if (ott) setControlOttState(ott);
+    });
+    window.electronAPI.getWifiStatus?.().then((ws) => {
+      if (ws) setWifiStatus(ws);
+    });
 
     return () => {
       offMetrics();
       offTab();
       offPing?.();
       offZabbix?.();
+      offOtt?.();
     };
   }, []);
 
@@ -723,6 +743,23 @@ const MonitorPopover = () => {
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
               )}
             </button>
+
+            <button
+              onClick={() => setTab('tv')}
+              className={`relative flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
+                tab === 'tv'
+                  ? 'bg-white/12 text-white shadow-sm'
+                  : controlOttState?.hasAlert
+                  ? 'text-rose-300 hover:text-rose-200'
+                  : 'text-white/50 hover:text-white/80'
+              }`}
+            >
+              <Tv size={12} className={controlOttState?.hasAlert ? 'text-rose-400 animate-pulse' : tab === 'tv' ? 'text-emerald-400' : ''} />
+              <span>TV</span>
+              {controlOttState?.hasAlert && (
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+              )}
+            </button>
           </div>
 
           <button
@@ -795,6 +832,205 @@ const MonitorPopover = () => {
                 if (res?.state) setPingState(res.state);
               }}
             />
+
+            <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Wifi size={14} className={wifiStatus?.connected ? 'text-cyan-400 shrink-0' : 'text-white/40 shrink-0'} />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-white/50">Wi-Fi</div>
+                    <div className="text-xs font-bold text-white truncate">
+                      {wifiStatus?.connected
+                        ? `${wifiStatus.ssid} (${wifiStatus.signalPct}%)`
+                        : wifiStatus?.available === false
+                        ? 'Sin adaptador Wi-Fi'
+                        : 'Desconectado'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {wifiStatus?.connected && (
+                    <button
+                      onClick={async () => {
+                        setWifiMessage('');
+                        const res = await window.electronAPI?.disconnectWifi?.();
+                        if (res?.status) setWifiStatus(res.status);
+                        setWifiNetworks((prev) => prev.map((n) => ({ ...n, connected: false })));
+                      }}
+                      className="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/35 text-[10px] font-bold text-rose-200 cursor-pointer"
+                    >
+                      Desconectar
+                    </button>
+                  )}
+                  <button
+                    onClick={async () => {
+                      const nextOpen = !wifiOpen;
+                      setWifiOpen(nextOpen);
+                      if (nextOpen || wifiNetworks.length === 0) {
+                        setWifiScanning(true);
+                        setWifiMessage('');
+                        try {
+                          const res = await window.electronAPI?.scanWifiNetworks?.();
+                          if (res?.status) setWifiStatus(res.status);
+                          if (Array.isArray(res?.networks)) setWifiNetworks(res.networks);
+                          if (res && !res.ok && res.error) setWifiMessage(res.error);
+                        } finally {
+                          setWifiScanning(false);
+                        }
+                      }
+                    }}
+                    className="px-2 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/35 text-[10px] font-bold text-cyan-200 cursor-pointer"
+                  >
+                    {wifiOpen ? 'Ocultar' : 'Configurar Wi-Fi'}
+                  </button>
+                  <button
+                    onClick={() => window.electronAPI?.openWindowsWifiSettings?.()}
+                    className="p-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-white/75 hover:text-white cursor-pointer"
+                    title="Abrir Configuración de Wi-Fi de Windows"
+                  >
+                    <ExternalLink size={12} />
+                  </button>
+                </div>
+              </div>
+
+              {wifiOpen && (
+                <div className="pt-2 border-t border-white/10 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-white/50">
+                      Redes disponibles ({wifiNetworks.length})
+                    </span>
+                    <button
+                      onClick={async () => {
+                        setWifiScanning(true);
+                        setWifiMessage('');
+                        try {
+                          const res = await window.electronAPI?.scanWifiNetworks?.();
+                          if (res?.status) setWifiStatus(res.status);
+                          if (Array.isArray(res?.networks)) setWifiNetworks(res.networks);
+                          if (res && !res.ok && res.error) setWifiMessage(res.error);
+                        } finally {
+                          setWifiScanning(false);
+                        }
+                      }}
+                      disabled={wifiScanning}
+                      className="flex items-center gap-1 text-[10px] font-bold text-cyan-300 hover:text-cyan-200 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw size={11} className={wifiScanning ? 'animate-spin' : ''} />
+                      <span>{wifiScanning ? 'Buscando...' : 'Escanear'}</span>
+                    </button>
+                  </div>
+
+                  {wifiMessage && (
+                    <div className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-400/25 rounded-lg px-2 py-1">
+                      {wifiMessage}
+                    </div>
+                  )}
+
+                  <div className="max-h-40 overflow-y-auto custom-scrollbar space-y-1">
+                    {wifiNetworks.map((net) => (
+                      <div key={net.ssid} className="bg-white/[0.03] border border-white/10 rounded-xl p-2 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex items-center gap-1.5">
+                            {net.secured && <Lock size={11} className="text-white/50 shrink-0" />}
+                            <span className="text-[11px] font-semibold text-white truncate">{net.ssid}</span>
+                            {net.connected && (
+                              <span className="px-1.5 py-0.2 rounded bg-emerald-500/25 text-emerald-300 text-[9px] font-bold">
+                                Conectada
+                              </span>
+                            )}
+                            {!net.connected && net.saved && (
+                              <span className="px-1.5 py-0.2 rounded bg-white/10 text-white/60 text-[9px] font-semibold">
+                                Guardada
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[10px] font-mono text-white/60">{net.signalPct}%</span>
+                            {!net.connected && (
+                              <button
+                                onClick={async () => {
+                                  setWifiMessage('');
+                                  if (!net.saved && net.secured) {
+                                    setWifiPromptSsid(wifiPromptSsid === net.ssid ? '' : net.ssid);
+                                    setWifiPassword('');
+                                    return;
+                                  }
+                                  setWifiConnectingSsid(net.ssid);
+                                  try {
+                                    const res = await window.electronAPI?.connectWifi?.({
+                                      ssid: net.ssid,
+                                      isOpen: !net.secured,
+                                    });
+                                    if (res?.ok) {
+                                      if (res.status) setWifiStatus(res.status);
+                                      const scanRes = await window.electronAPI?.scanWifiNetworks?.();
+                                      if (Array.isArray(scanRes?.networks)) setWifiNetworks(scanRes.networks);
+                                    } else {
+                                      setWifiMessage(res?.error || 'Error al conectar');
+                                    }
+                                  } finally {
+                                    setWifiConnectingSsid('');
+                                  }
+                                }}
+                                disabled={wifiConnectingSsid === net.ssid}
+                                className="px-2 py-0.5 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/35 text-cyan-200 text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                {wifiConnectingSsid === net.ssid ? '...' : 'Conectar'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {wifiPromptSsid === net.ssid && (
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              setWifiConnectingSsid(net.ssid);
+                              setWifiMessage('');
+                              try {
+                                const res = await window.electronAPI?.connectWifi?.({
+                                  ssid: net.ssid,
+                                  password: wifiPassword,
+                                  isOpen: false,
+                                });
+                                if (res?.ok) {
+                                  setWifiPromptSsid('');
+                                  setWifiPassword('');
+                                  if (res.status) setWifiStatus(res.status);
+                                  const scanRes = await window.electronAPI?.scanWifiNetworks?.();
+                                  if (Array.isArray(scanRes?.networks)) setWifiNetworks(scanRes.networks);
+                                } else {
+                                  setWifiMessage(res?.error || 'Error al conectar');
+                                }
+                              } finally {
+                                setWifiConnectingSsid('');
+                              }
+                            }}
+                            className="flex items-center gap-1.5 pt-1"
+                          >
+                            <input
+                              type="password"
+                              value={wifiPassword}
+                              onChange={(e) => setWifiPassword(e.target.value)}
+                              placeholder="Contraseña Wi-Fi"
+                              className="flex-1 bg-black/40 border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white outline-none"
+                              autoFocus
+                            />
+                            <button
+                              type="submit"
+                              disabled={wifiConnectingSsid === net.ssid || !wifiPassword}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-500 text-black text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              Unirse
+                            </button>
+                          </form>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="mt-auto bg-white/[0.03] border border-white/10 rounded-xl px-3 py-2 flex items-center justify-between text-[11px]">
               <span className="text-white/50">Interfaz activa</span>
@@ -940,22 +1176,37 @@ const MonitorPopover = () => {
                   <div className="text-[10px] text-amber-200/80 mt-0.5">{zabbixState.lastError}</div>
                 )}
               </div>
-              <button
-                onClick={async () => {
-                  setZabbixRefreshing(true);
-                  try {
-                    const next = await window.electronAPI?.refreshZabbix?.();
-                    if (next) setZabbixState(next);
-                  } finally {
-                    setZabbixRefreshing(false);
-                  }
-                }}
-                disabled={zabbixRefreshing}
-                className="p-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white/80 cursor-pointer disabled:opacity-50"
-                title="Actualizar Zabbix"
-              >
-                <RefreshCw size={14} className={zabbixRefreshing ? 'animate-spin' : ''} />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {zabbixState?.dismissedCount > 0 && (
+                  <button
+                    onClick={async () => {
+                      const next = await window.electronAPI?.restoreZabbixProblems?.();
+                      if (next) setZabbixState(next);
+                    }}
+                    className="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-[10px] font-bold text-white/80 flex items-center gap-1 cursor-pointer"
+                    title="Restaurar alarmas quitadas"
+                  >
+                    <RotateCcw size={11} />
+                    <span>Restaurar ({zabbixState.dismissedCount})</span>
+                  </button>
+                )}
+                <button
+                  onClick={async () => {
+                    setZabbixRefreshing(true);
+                    try {
+                      const next = await window.electronAPI?.refreshZabbix?.();
+                      if (next) setZabbixState(next);
+                    } finally {
+                      setZabbixRefreshing(false);
+                    }
+                  }}
+                  disabled={zabbixRefreshing}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white/80 cursor-pointer disabled:opacity-50"
+                  title="Actualizar Zabbix"
+                >
+                  <RefreshCw size={14} className={zabbixRefreshing ? 'animate-spin' : ''} />
+                </button>
+              </div>
             </div>
 
             {!zabbixState?.configured && (
@@ -981,13 +1232,141 @@ const MonitorPopover = () => {
                         <span className="font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-black/30">
                           {p.severityLabel}
                         </span>
-                        <span className="font-mono text-white/75 truncate">{p.host || 'Host'}</span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono text-white/75 truncate">{p.host || 'Host'}</span>
+                          <button
+                            onClick={async () => {
+                              const next = await window.electronAPI?.dismissZabbixProblem?.(p.eventid);
+                              if (next) setZabbixState(next);
+                            }}
+                            className="p-1 rounded-lg bg-black/30 hover:bg-black/50 text-white/70 hover:text-white cursor-pointer shrink-0"
+                            title="Quitar alarma"
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
                       </div>
                       <div className="text-[11px] font-semibold leading-snug">{p.name}</div>
                     </div>
                   );
                 })}
               </div>
+            )}
+          </div>
+        ) : tab === 'tv' ? (
+          <div className="relative z-10 flex-1 p-3.5 flex flex-col gap-3 overflow-y-auto custom-scrollbar">
+            <div className={`border rounded-2xl p-3.5 flex items-center justify-between ${
+              controlOttState?.hasAlert
+                ? 'bg-rose-500/15 border-rose-500/50'
+                : controlOttState?.lastError
+                ? 'bg-amber-500/12 border-amber-400/35'
+                : 'bg-white/[0.04] border-white/10'
+            }`}>
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+                  Control_OTT · Fallas Activas
+                </div>
+                <div className={`text-sm font-black mt-0.5 ${
+                  controlOttState?.hasAlert
+                    ? 'text-rose-200'
+                    : controlOttState?.connected
+                    ? 'text-emerald-300'
+                    : 'text-white/70'
+                }`}>
+                  {controlOttState?.enabled === false
+                    ? 'Desactivado'
+                    : controlOttState?.hasAlert
+                    ? `${controlOttState.totalProblems} Falla(s) activa(s)`
+                    : controlOttState?.lastError
+                    ? 'Error de conexión'
+                    : `Todo operativo (${controlOttState?.totalChannels || 0} señales)`}
+                </div>
+                {controlOttState?.lastError && (
+                  <div className="text-[10px] text-amber-200/80 mt-0.5">{controlOttState.lastError}</div>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {controlOttState?.dismissedCount > 0 && (
+                  <button
+                    onClick={async () => {
+                      const next = await window.electronAPI?.restoreControlOttProblems?.();
+                      if (next) setControlOttState(next);
+                    }}
+                    className="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-[10px] font-bold text-white/80 flex items-center gap-1 cursor-pointer"
+                    title="Restaurar alarmas quitadas"
+                  >
+                    <RotateCcw size={11} />
+                    <span>Restaurar ({controlOttState.dismissedCount})</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => window.electronAPI?.openExternalUrl?.(controlOttState?.url || 'https://10.100.22.124:8080/')}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white/80 cursor-pointer"
+                  title="Abrir Control_OTT en el navegador"
+                >
+                  <ExternalLink size={14} />
+                </button>
+                <button
+                  onClick={async () => {
+                    setOttRefreshing(true);
+                    try {
+                      const next = await window.electronAPI?.refreshControlOtt?.();
+                      if (next) setControlOttState(next);
+                    } finally {
+                      setOttRefreshing(false);
+                    }
+                  }}
+                  disabled={ottRefreshing}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white/80 cursor-pointer disabled:opacity-50"
+                  title="Actualizar Control_OTT"
+                >
+                  <RefreshCw size={14} className={ottRefreshing ? 'animate-spin' : ''} />
+                </button>
+              </div>
+            </div>
+
+            {controlOttState?.failures?.length > 0 ? (
+              <div className="space-y-1.5">
+                {controlOttState.failures.map((f) => {
+                  const isCrit = f.status === 'SIN_BITRATE' || f.status.startsWith('CHECK_FAILED');
+                  const cardCls = isCrit
+                    ? 'bg-rose-500/20 border-rose-500/60 text-rose-100'
+                    : 'bg-amber-500/15 border-amber-400/45 text-amber-100';
+                  return (
+                    <div key={f.incidentKey} className={`border rounded-xl p-2.5 space-y-1 ${cardCls}`}>
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-black/30">
+                          {f.status.replace(/_/g, ' ')}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {f.lastCheck && (
+                            <span className="font-mono text-white/70">
+                              {new Date(f.lastCheck * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                            </span>
+                          )}
+                          <button
+                            onClick={async () => {
+                              const next = await window.electronAPI?.dismissControlOttProblem?.(f.incidentKey);
+                              if (next) setControlOttState(next);
+                            }}
+                            className="p-1 rounded-lg bg-black/30 hover:bg-black/50 text-white/70 hover:text-white cursor-pointer"
+                            title="Quitar alarma"
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-[11px] font-semibold leading-snug">{f.name}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              controlOttState?.connected && (
+                <div className="bg-white/[0.03] border border-white/10 rounded-xl p-4 text-center text-[11px] text-white/55">
+                  No hay fallas activas visibles.
+                </div>
+              )
             )}
           </div>
         ) : (

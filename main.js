@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage, clipboard, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage, clipboard, Notification, desktopCapturer } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -10,6 +10,8 @@ const { createPingManager } = require('./lib/ping-monitor');
 const { createRemoteServer } = require('./lib/remote-server');
 const { createWindowsActions } = require('./lib/windows-actions');
 const { createZabbixService } = require('./lib/zabbix-service');
+const { createControlOttService, DEFAULT_CONTROL_OTT_URL } = require('./lib/control-ott-service');
+const { createWifiService } = require('./lib/wifi-service');
 const { createWindowsScreenManager } = require('./lib/windows-screen');
 const { getDateKey, shouldTriggerReminder } = require('./lib/clock-tools');
 const {
@@ -27,6 +29,8 @@ let tendederoWindow = null;
 let floatingBarWindow = null;
 let weatherWindow = null;
 let tooltipWindow = null;
+let previewWindow = null;
+let previewRequestSeq = 0;
 let nativeHelper = null;
 let nativeStdoutBuffer = '';
 let metricsTimer = null;
@@ -82,6 +86,7 @@ const pingMonitor = createPingManager({
 });
 const windowsActions = createWindowsActions();
 const windowsScreen = createWindowsScreenManager();
+const wifiService = createWifiService();
 let remoteServer = null;
 const zabbixService = createZabbixService({
   onUpdate: (zState) => {
@@ -90,6 +95,16 @@ const zabbixService = createZabbixService({
     }
     if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
       floatingBarWindow.webContents.send('zabbix-update', zState);
+    }
+  },
+});
+const controlOttService = createControlOttService({
+  onUpdate: (ottState) => {
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('control-ott-update', ottState);
+    }
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+      floatingBarWindow.webContents.send('control-ott-update', ottState);
     }
   },
 });
@@ -741,7 +756,13 @@ function createPopoverWindow() {
     },
   });
 
-  popoverWindow.setAlwaysOnTop(true, 'pop-up-menu');
+  popoverWindow.setAlwaysOnTop(true, 'screen-saver');
+
+  popoverWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      console.error(`[Popover ${level}] ${message} (${sourceId}:${line})`);
+    }
+  });
 
   mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
     if (level >= 2) {
@@ -767,7 +788,7 @@ function createPopoverWindow() {
 
 function togglePopover({ tab = 'cpu' } = {}) {
   const win = createPopoverWindow();
-  const validTab = ['cpu', 'ram', 'net', 'battery'].includes(tab) ? tab : 'cpu';
+  const validTab = ['cpu', 'ram', 'net', 'battery', 'zabbix', 'tv'].includes(tab) ? tab : 'cpu';
 
   if (win.isVisible() && activePopoverTab === validTab) {
     win.hide();
@@ -798,10 +819,19 @@ function togglePopover({ tab = 'cpu' } = {}) {
 
   activePopoverTab = validTab;
   win.setPosition(winX, winY, false);
-  win.webContents.send('popover-tab', validTab);
-  if (latestMetrics) {
-    win.webContents.send('metrics-update', { latest: latestMetrics, history: networkHistory });
+  const sendTabAndMetrics = () => {
+    if (win.isDestroyed()) return;
+    win.webContents.send('popover-tab', validTab);
+    if (latestMetrics) {
+      win.webContents.send('metrics-update', { latest: latestMetrics, history: networkHistory });
+    }
+  };
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', sendTabAndMetrics);
+  } else {
+    sendTabAndMetrics();
   }
+  win.setAlwaysOnTop(true, 'screen-saver');
   win.show();
   win.focus();
 }
@@ -980,13 +1010,20 @@ function getEdgeBounds(pos, hSize, vSize) {
 }
 
 // ─── Floating macOS-Style Bar ─────────────────────────────────────────────────
+function getFloatingBarBounds(position = 'top') {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const hWidth = Math.max(640, Math.round(wa.width * 0.94));
+  const vHeight = Math.max(480, Math.round(wa.height * 0.9));
+  return getEdgeBounds(position, { width: hWidth, height: 74 }, { width: 82, height: vHeight });
+}
+
 function createFloatingBarWindow() {
   if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
     return floatingBarWindow;
   }
 
   const fb = loadConfig().floatingBar || {};
-  const b = getEdgeBounds(fb.position || 'top', { width: 920, height: 74 }, { width: 82, height: 640 });
+  const b = getFloatingBarBounds(fb.position || 'top');
 
   floatingBarWindow = new BrowserWindow({
     x: b.x,
@@ -1022,7 +1059,7 @@ function createFloatingBarWindow() {
 function positionFloatingBarWindow() {
   if (!floatingBarWindow || floatingBarWindow.isDestroyed()) return;
   const fb = loadConfig().floatingBar || {};
-  const b = getEdgeBounds(fb.position || 'top', { width: 920, height: 74 }, { width: 82, height: 640 });
+  const b = getFloatingBarBounds(fb.position || 'top');
   floatingBarWindow.setBounds(b, false);
 }
 
@@ -1073,6 +1110,10 @@ function startBarAutoHideCheck() {
         floatingBarWindow.hide();
         if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
           tooltipWindow.hide();
+        }
+        if (previewWindow && !previewWindow.isDestroyed() && previewWindow.isVisible()) {
+          previewRequestSeq += 1;
+          previewWindow.hide();
         }
       }
     }
@@ -1246,6 +1287,7 @@ app.whenReady().then(() => {
   applyWallpaperFromConfig();
   initRemoteServer();
   initZabbixService();
+  initControlOttService();
 });
 
 app.on('activate', () => {
@@ -1259,6 +1301,7 @@ app.on('before-quit', () => {
   if (remoteServer) remoteServer.stop().catch(() => {});
   windowsScreen.stop();
   zabbixService.stopPolling();
+  controlOttService.stopPolling();
   sendNativeCommand({ cmd: 'set-taskbar-visible', enabled: true });
   if (metricsTimer) clearInterval(metricsTimer);
   if (tendederoTimer) clearInterval(tendederoTimer);
@@ -1590,6 +1633,10 @@ function hideFloatingBarIfAuto() {
   if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
     tooltipWindow.hide();
   }
+  if (previewWindow && !previewWindow.isDestroyed() && previewWindow.isVisible()) {
+    previewRequestSeq += 1;
+    previewWindow.hide();
+  }
 }
 
 ipcMain.on('floating-bar-open-start', () => {
@@ -1848,6 +1895,120 @@ ipcMain.on('bar-show-tooltip', (event, { text, screenX, screenY } = {}) => {
 ipcMain.on('bar-hide-tooltip', () => {
   if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
     tooltipWindow.hide();
+  }
+});
+
+// ─── Floating Bar Window Preview ──────────────────────────────────────────────
+function createPreviewWindow() {
+  if (previewWindow && !previewWindow.isDestroyed()) return previewWindow;
+  previewWindow = new BrowserWindow({
+    width: 280,
+    height: 196,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    focusable: false,
+    alwaysOnTop: true,
+    show: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+    },
+  });
+  previewWindow.setIgnoreMouseEvents(true);
+  previewWindow.setAlwaysOnTop(true, 'screen-saver');
+  previewWindow.loadFile(path.join(__dirname, 'preview.html'));
+  previewWindow.on('closed', () => { previewWindow = null; });
+  return previewWindow;
+}
+
+ipcMain.on('bar-show-window-preview', async (event, payload = {}) => {
+  const { hwnd, title, proc, icon, screenX, screenY } = payload;
+  const seq = ++previewRequestSeq;
+
+  if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
+    tooltipWindow.hide();
+  }
+
+  let thumbnailDataUrl = null;
+  try {
+    const sources = await desktopCapturer.getSources({
+      types: ['window'],
+      thumbnailSize: { width: 320, height: 200 },
+      fetchWindowIcons: false,
+    });
+    if (seq !== previewRequestSeq) return;
+
+    const hwndStr = hwnd !== undefined && hwnd !== null ? String(hwnd) : '';
+    let match = hwndStr
+      ? sources.find((s) => s.id && (s.id.startsWith(`window:${hwndStr}:`) || s.id === `window:${hwndStr}`))
+      : null;
+
+    if (!match && title) {
+      const lowerTitle = String(title).trim().toLowerCase();
+      match = sources.find((s) => (s.name || '').trim().toLowerCase() === lowerTitle)
+        || sources.find((s) => lowerTitle && (s.name || '').toLowerCase().includes(lowerTitle));
+    }
+
+    if (match && match.thumbnail && !match.thumbnail.isEmpty()) {
+      const sz = match.thumbnail.getSize();
+      if (sz.width > 10 && sz.height > 10) {
+        thumbnailDataUrl = match.thumbnail.toDataURL();
+      }
+    }
+  } catch {
+    // Fallback to icon-only card
+  }
+
+  if (seq !== previewRequestSeq) return;
+
+  const win = createPreviewWindow();
+  const display = screen.getDisplayNearestPoint({
+    x: Math.round(screenX || 0),
+    y: Math.round(screenY || 0),
+  });
+  const wa = display.workArea;
+  const [w, h] = win.getSize();
+  const pos = (loadConfig().floatingBar || {}).position || 'top';
+
+  let x = Math.round((screenX || wa.x + wa.width / 2) - w / 2);
+  let y;
+  if (pos === 'bottom') {
+    y = Math.round((screenY || wa.y + wa.height - 84) - h - 8);
+  } else if (pos === 'left') {
+    x = Math.round((screenX || wa.x + 84) + 8);
+    y = Math.round((screenY || wa.y + wa.height / 2) - h / 2);
+  } else if (pos === 'right') {
+    x = Math.round((screenX || wa.x + wa.width - 84) - w - 8);
+    y = Math.round((screenY || wa.y + wa.height / 2) - h / 2);
+  } else {
+    y = Math.round((screenY || wa.y + 84) + 8);
+  }
+
+  x = Math.max(wa.x + 6, Math.min(x, wa.x + wa.width - w - 6));
+  y = Math.max(wa.y + 6, Math.min(y, wa.y + wa.height - h - 6));
+
+  win.setPosition(x, y, false);
+  const sendPayload = () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('preview-data', { hwnd, title, proc, icon, thumbnailDataUrl });
+    }
+  };
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', sendPayload);
+  } else {
+    sendPayload();
+  }
+  if (!win.isVisible()) win.showInactive();
+});
+
+ipcMain.on('bar-hide-window-preview', () => {
+  previewRequestSeq += 1;
+  if (previewWindow && !previewWindow.isDestroyed() && previewWindow.isVisible()) {
+    previewWindow.hide();
   }
 });
 
@@ -2333,6 +2494,7 @@ async function getRemoteDeckState() {
     dockApps,
     tendedero: captures,
     zabbix: zabbixService.getState(),
+    controlOtt: controlOttService.getState(),
     virtualDisplay: windowsScreen.getState(),
   };
 }
@@ -2404,6 +2566,32 @@ async function handleRemoteAction(action, payload = {}) {
     case 'zabbix-refresh':
       await zabbixService.refresh();
       return { ok: true, zabbix: zabbixService.getState() };
+    case 'zabbix-dismiss':
+      return { ok: true, zabbix: zabbixService.dismissProblem(payload?.eventid) };
+    case 'zabbix-restore':
+      return { ok: true, zabbix: zabbixService.restoreDismissed() };
+    case 'control-ott-refresh':
+      await controlOttService.refresh();
+      return { ok: true, controlOtt: controlOttService.getState() };
+    case 'control-ott-dismiss':
+      return { ok: true, controlOtt: controlOttService.dismissProblem(payload?.incidentKey) };
+    case 'control-ott-restore':
+      return { ok: true, controlOtt: controlOttService.restoreDismissed() };
+    case 'get-processes': {
+      const sortBy = payload?.sortBy === 'ram' ? 'ram' : 'cpu';
+      const processes = await getTopProcesses({ sortBy, limit: 20 });
+      return { ok: true, processes };
+    }
+    case 'kill-process':
+      return killProcessSafe({ pid: payload?.pid, signal: payload?.signal || 'SIGTERM' });
+    case 'wifi-get-status':
+      return wifiService.getWifiStatus();
+    case 'wifi-scan':
+      return wifiService.scanWifiNetworks();
+    case 'wifi-connect':
+      return wifiService.connectWifi(payload);
+    case 'wifi-disconnect':
+      return wifiService.disconnectWifi();
     case 'virtual-screen-toggle':
       if (windowsScreen.getState().active) return windowsScreen.stop();
       return windowsScreen.start({ resolution: payload?.resolution, fps: payload?.fps, mirrorMain: payload?.mirrorMain });
@@ -2498,4 +2686,92 @@ ipcMain.handle('zabbix-test-connection', async (event, testCfg = {}) => {
 ipcMain.handle('zabbix-refresh', async () => {
   await zabbixService.refresh();
   return zabbixService.getState();
+});
+ipcMain.handle('zabbix-dismiss', (event, eventid) => zabbixService.dismissProblem(eventid));
+ipcMain.handle('zabbix-restore', () => zabbixService.restoreDismissed());
+
+function initControlOttService() {
+  const saved = loadConfig().controlOtt;
+  const cfg = saved || {
+    enabled: true,
+    url: DEFAULT_CONTROL_OTT_URL,
+    pollIntervalSec: 15,
+    allowInsecureTls: true,
+    soundEnabled: true,
+  };
+  controlOttService.configure(cfg);
+  if (cfg.enabled !== false && cfg.url) {
+    controlOttService.startPolling();
+  }
+}
+
+ipcMain.handle('control-ott-get-state', () => controlOttService.getState());
+ipcMain.handle('control-ott-get-config', () => {
+  const c = loadConfig().controlOtt;
+  if (!c) {
+    return {
+      enabled: true,
+      url: DEFAULT_CONTROL_OTT_URL,
+      pollIntervalSec: 15,
+      allowInsecureTls: true,
+      soundEnabled: true,
+    };
+  }
+  return {
+    enabled: c.enabled !== false,
+    url: c.url || DEFAULT_CONTROL_OTT_URL,
+    pollIntervalSec: c.pollIntervalSec || 15,
+    allowInsecureTls: c.allowInsecureTls !== false,
+    soundEnabled: c.soundEnabled !== false,
+  };
+});
+ipcMain.handle('control-ott-save-config', async (event, nextC = {}) => {
+  const merged = {
+    enabled: nextC.enabled !== false,
+    url: String(nextC.url || DEFAULT_CONTROL_OTT_URL).trim(),
+    pollIntervalSec: Number(nextC.pollIntervalSec) || 15,
+    allowInsecureTls: nextC.allowInsecureTls !== false,
+    soundEnabled: nextC.soundEnabled !== false,
+  };
+  saveConfig({ controlOtt: merged });
+  controlOttService.configure(merged);
+  if (merged.enabled && merged.url) {
+    await controlOttService.refresh();
+    controlOttService.startPolling();
+  } else {
+    controlOttService.stopPolling();
+  }
+  return controlOttService.getState();
+});
+ipcMain.handle('control-ott-test-connection', async (event, testCfg = {}) => {
+  const prev = loadConfig().controlOtt || {};
+  return controlOttService.testConnection({
+    url: String(testCfg.url || prev.url || DEFAULT_CONTROL_OTT_URL).trim(),
+    allowInsecureTls:
+      typeof testCfg.allowInsecureTls === 'boolean'
+        ? testCfg.allowInsecureTls
+        : prev.allowInsecureTls !== false,
+  });
+});
+ipcMain.handle('control-ott-refresh', async () => {
+  await controlOttService.refresh();
+  return controlOttService.getState();
+});
+ipcMain.handle('control-ott-dismiss', (event, incidentKey) => controlOttService.dismissProblem(incidentKey));
+ipcMain.handle('control-ott-restore', () => controlOttService.restoreDismissed());
+ipcMain.handle('open-external-url', async (event, url) => {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    await shell.openExternal(url);
+    return { ok: true };
+  }
+  return { ok: false };
+});
+
+ipcMain.handle('wifi-get-status', () => wifiService.getWifiStatus());
+ipcMain.handle('wifi-scan', () => wifiService.scanWifiNetworks());
+ipcMain.handle('wifi-connect', (event, payload) => wifiService.connectWifi(payload));
+ipcMain.handle('wifi-disconnect', () => wifiService.disconnectWifi());
+ipcMain.handle('wifi-open-settings', async () => {
+  await shell.openExternal('ms-settings:network-wifi');
+  return { ok: true };
 });

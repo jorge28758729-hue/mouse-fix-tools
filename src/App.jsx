@@ -315,9 +315,8 @@ const App = () => {
             animate={{ opacity: 1, y: 0 }}
             className="text-4xl font-black uppercase tracking-tighter bg-gradient-to-r from-blue-400 to-indigo-500 bg-clip-text text-transparent"
           >
-            {appName}
+            TOOL FIX
           </motion.h1>
-          <p className="opacity-40 font-semibold text-[10px] tracking-widest uppercase">Motor de Control de Precisión</p>
         </div>
         
         <div className="flex items-center gap-4">
@@ -751,10 +750,7 @@ const App = () => {
       <footer className="mt-6 pt-6 border-t border-white/5 flex justify-between items-center relative z-10">
         <div className="flex items-center gap-2 opacity-30">
           <Cpu size={14} />
-          <span className="text-[10px] font-black uppercase tracking-[0.2em]">Mac Core Link Active</span>
-        </div>
-        <div className="text-[10px] font-black uppercase tracking-widest text-blue-500/50 italic">
-          High Performance Desktop Utility
+          <span className="text-[10px] font-black uppercase tracking-[0.2em]">MAC TOOLS</span>
         </div>
       </footer>
 

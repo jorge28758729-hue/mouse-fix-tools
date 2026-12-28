@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Plus, Trash2, LayoutTemplate, Monitor, Camera, Clock, Smartphone, RefreshCw, AlertTriangle } from 'lucide-react';
+import { Sparkles, Plus, Trash2, LayoutTemplate, Monitor, Camera, Clock, Smartphone, RefreshCw, AlertTriangle, Tv } from 'lucide-react';
 import { CLOCK_STYLES } from './ClockWidget';
 
 const POSITIONS = [
@@ -59,6 +59,14 @@ export default function FloatingBarTab({ config, onUpdate }) {
     allowInsecureTls: false,
   });
   const [zabbixFeedback, setZabbixFeedback] = useState('');
+  const [ottCfg, setOttCfg] = useState({
+    enabled: true,
+    url: 'https://10.100.22.124:8080',
+    pollIntervalSec: 15,
+    allowInsecureTls: true,
+    soundEnabled: true,
+  });
+  const [ottFeedback, setOttFeedback] = useState('');
 
   useEffect(() => {
     window.electronAPI?.listApps?.().then((res) => {
@@ -69,6 +77,9 @@ export default function FloatingBarTab({ config, onUpdate }) {
     });
     window.electronAPI?.getZabbixConfig?.().then((cfg) => {
       if (cfg) setZabbixCfg((prev) => ({ ...prev, ...cfg, password: '' }));
+    });
+    window.electronAPI?.getControlOttConfig?.().then((cfg) => {
+      if (cfg) setOttCfg((prev) => ({ ...prev, ...cfg }));
     });
   }, []);
 
@@ -513,6 +524,101 @@ export default function FloatingBarTab({ config, onUpdate }) {
           </div>
         </div>
         {zabbixFeedback && <div className="text-xs text-cyan-300 font-semibold">{zabbixFeedback}</div>}
+      </div>
+
+      {/* Integración Control_OTT (TV) */}
+      <div className="bg-[#0a0a0a] p-5 rounded-3xl border border-white/10 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-cyan-500/15 border border-cyan-500/25 flex items-center justify-center">
+              <Tv size={18} className="text-cyan-400" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold">Integración Control_OTT (Botón TV)</h3>
+              <p className="text-xs text-white/45">
+                Monitorea señales en vivo y alerta con botón rojo + sonido ante Fallas Activas.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={async () => {
+              const next = { ...ottCfg, enabled: !ottCfg.enabled };
+              setOttCfg(next);
+              await window.electronAPI?.saveControlOttConfig?.(next);
+            }}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+              ottCfg.enabled ? 'bg-emerald-500 text-black' : 'bg-white/10 text-white/60'
+            }`}
+          >
+            {ottCfg.enabled ? 'Activa' : 'Desactivada'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/5">
+          <input
+            type="text"
+            value={ottCfg.url}
+            onChange={(e) => setOttCfg({ ...ottCfg, url: e.target.value })}
+            placeholder="https://10.100.22.124:8080"
+            className="col-span-2 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono outline-none"
+          />
+          <input
+            type="number"
+            min={3}
+            max={300}
+            value={ottCfg.pollIntervalSec}
+            onChange={(e) => setOttCfg({ ...ottCfg, pollIntervalSec: Number(e.target.value) || 15 })}
+            placeholder="Intervalo (s)"
+            className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-4">
+            <label className="flex items-center gap-2 text-xs text-white/60 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={ottCfg.soundEnabled}
+                onChange={(e) => setOttCfg({ ...ottCfg, soundEnabled: e.target.checked })}
+              />
+              Sonido de alerta
+            </label>
+            <label className="flex items-center gap-2 text-xs text-white/60 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={ottCfg.allowInsecureTls}
+                onChange={(e) => setOttCfg({ ...ottCfg, allowInsecureTls: e.target.checked })}
+              />
+              HTTPS autofirmado
+            </label>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={async () => {
+                setOttFeedback('Probando conexión...');
+                const res = await window.electronAPI?.testControlOttConnection?.(ottCfg);
+                if (res?.ok) {
+                  setOttFeedback(`Conexión OK (${res.totalChannels} señales, ${res.totalProblems} falla/s activa/s)`);
+                } else {
+                  setOttFeedback(`Error: ${res?.error || 'No se pudo conectar'}`);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-bold text-white"
+            >
+              Probar
+            </button>
+            <button
+              onClick={async () => {
+                const res = await window.electronAPI?.saveControlOttConfig?.(ottCfg);
+                setOttFeedback(res?.lastError ? `Guardado (${res.lastError})` : 'Configuración Control_OTT guardada');
+              }}
+              className="px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black text-xs font-bold"
+            >
+              Guardar
+            </button>
+          </div>
+        </div>
+        {ottFeedback && <div className="text-xs text-cyan-300 font-semibold">{ottFeedback}</div>}
       </div>
 
       {/* Aplicaciones Favoritas */}

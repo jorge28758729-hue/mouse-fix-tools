@@ -286,3 +286,64 @@ test('testConnection succeeds with configOverride without mutating saved state',
   assert.equal(svc.getState().configured, false);
   assert.equal(svc.getState().connected, false);
 });
+
+test('dismissProblem hides active problem temporarily until resolved or restored', async (t) => {
+  let activeList = [
+    { eventid: '10', objectid: '100', clock: '1700000100', name: 'CPU high', severity: '4', acknowledged: '0' },
+    { eventid: '11', objectid: '101', clock: '1700000050', name: 'Disk warn', severity: '2', acknowledged: '0' },
+  ];
+  const mock = await startMockZabbixServer((req, body, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (body.method === 'user.login') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: 'tok-d', id: body.id }));
+      return;
+    }
+    if (body.method === 'problem.get') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: activeList, id: body.id }));
+      return;
+    }
+    if (body.method === 'trigger.get') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: [], id: body.id }));
+      return;
+    }
+  });
+  t.after(() => mock.close());
+
+  const svc = createZabbixService();
+  svc.configure({ enabled: true, url: mock.baseUrl, username: 'admin', password: 'pw' });
+  await svc.refresh();
+
+  assert.equal(svc.getState().totalProblems, 2);
+  assert.equal(svc.getState().dismissedCount, 0);
+
+  let s = svc.dismissProblem('10');
+  assert.equal(s.totalProblems, 1);
+  assert.equal(s.criticalCount, 0);
+  assert.equal(s.dismissedCount, 1);
+  assert.equal(s.hasAlert, true);
+  assert.equal(s.problems[0].eventid, '11');
+
+  s = svc.dismissProblem('11');
+  assert.equal(s.totalProblems, 0);
+  assert.equal(s.dismissedCount, 2);
+  assert.equal(s.hasAlert, false);
+
+  s = svc.restoreDismissed();
+  assert.equal(s.totalProblems, 2);
+  assert.equal(s.dismissedCount, 0);
+  assert.equal(s.hasAlert, true);
+
+  // Dismiss '10', resolve it on server, then have it return later -> should re-alert
+  svc.dismissProblem('10');
+  activeList = [activeList[1]];
+  s = await svc.refresh();
+  assert.equal(s.dismissedCount, 0);
+
+  activeList = [
+    { eventid: '10', objectid: '100', clock: '1700000200', name: 'CPU high', severity: '4', acknowledged: '0' },
+    activeList[0],
+  ];
+  s = await svc.refresh();
+  assert.equal(s.totalProblems, 2);
+  assert.equal(s.dismissedCount, 0);
+});
