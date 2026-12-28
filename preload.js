@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   getAppStatus: () => ipcRenderer.invoke('get-app-status'),
@@ -65,6 +65,49 @@ contextBridge.exposeInMainWorld('electronAPI', {
   focusOpenWindow: (hwnd) => ipcRenderer.send('floating-bar-focus-window', hwnd),
   openBarContextMenu: (payload) => ipcRenderer.send('floating-bar-context-menu', payload),
   toggleTendederoWindow: () => ipcRenderer.send('floating-bar-toggle-tendedero'),
+  toggleBolsaWindow: () => ipcRenderer.send('floating-bar-toggle-bolsa'),
+  getPathForFile: (file) => (webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : file?.path || ''),
+  bolsaGetState: () => ipcRenderer.invoke('bolsa-get-state'),
+  bolsaAddFiles: (paths) => ipcRenderer.invoke('bolsa-add-files', paths),
+  bolsaPickFiles: () => ipcRenderer.invoke('bolsa-pick-files'),
+  bolsaAddTendederoItem: (captureId) => ipcRenderer.invoke('bolsa-add-tendedero-item', captureId),
+  bolsaRemoveItem: (id) => ipcRenderer.invoke('bolsa-remove-item', id),
+  bolsaClear: () => ipcRenderer.invoke('bolsa-clear'),
+  bolsaGetConfig: () => ipcRenderer.invoke('bolsa-get-config'),
+  bolsaSaveConfig: (cfg) => ipcRenderer.invoke('bolsa-save-config', cfg),
+  bolsaTestCloud: (cfg) => ipcRenderer.invoke('bolsa-test-cloud', cfg),
+  bolsaSendCloud: () => ipcRenderer.invoke('bolsa-send-cloud'),
+  bolsaDownloadCode: (code) => ipcRenderer.invoke('bolsa-download-code', code),
+  bolsaRefreshPeers: () => ipcRenderer.invoke('bolsa-refresh-peers'),
+  bolsaSendLan: (peerId) => ipcRenderer.invoke('bolsa-send-lan', peerId),
+  bolsaRespondOffer: (payload) => ipcRenderer.send('bolsa-offer-respond', payload),
+  bolsaOpenDownloads: () => ipcRenderer.send('bolsa-open-downloads'),
+  bolsaHide: () => ipcRenderer.send('bolsa-hide'),
+  onBolsaUpdated: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('bolsa-updated', subscription);
+    return () => ipcRenderer.removeListener('bolsa-updated', subscription);
+  },
+  onBolsaPeersUpdated: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('bolsa-peers-updated', subscription);
+    return () => ipcRenderer.removeListener('bolsa-peers-updated', subscription);
+  },
+  onBolsaProgress: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('bolsa-progress', subscription);
+    return () => ipcRenderer.removeListener('bolsa-progress', subscription);
+  },
+  onBolsaIncomingOffer: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('bolsa-incoming-offer', subscription);
+    return () => ipcRenderer.removeListener('bolsa-incoming-offer', subscription);
+  },
+  onBolsaDeliveryDone: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('bolsa-delivery-done', subscription);
+    return () => ipcRenderer.removeListener('bolsa-delivery-done', subscription);
+  },
   openMonitorPopover: (tab) => ipcRenderer.send('floating-bar-open-popover', tab),
   openMainWindow: () => ipcRenderer.send('floating-bar-open-main'),
   showBarTooltip: (payload) => ipcRenderer.send('bar-show-tooltip', payload),

@@ -1,10 +1,13 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage, clipboard, Notification, desktopCapturer } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage, clipboard, Notification, desktopCapturer, safeStorage } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const { getTopProcesses, killProcessSafe, formatBytesPerSec } = require('./lib/process-manager');
 const { createMetricsCollector } = require('./lib/windows-metrics');
 const { createTendederoStore } = require('./lib/tendedero-manager');
+const { createBolsaStore } = require('./lib/bolsa-store');
+const { createBolsaCloudService } = require('./lib/bolsa-cloud');
+const { createBolsaLanService } = require('./lib/bolsa-lan');
 const { createWeatherService } = require('./lib/weather-service');
 const { createPingManager } = require('./lib/ping-monitor');
 const { createRemoteServer } = require('./lib/remote-server');
@@ -27,6 +30,8 @@ let mainWindow = null;
 let popoverWindow = null;
 let wallpaperWindow = null;
 let tendederoWindow = null;
+let bolsaWindow = null;
+let bolsaNotifyWindow = null;
 let floatingBarWindow = null;
 let weatherWindow = null;
 let tooltipWindow = null;
@@ -74,6 +79,114 @@ async function getCachedFileIcon(filePath) {
   }
 }
 const tendederoStore = createTendederoStore(path.join(app.getPath('userData'), 'tendedero-captures'));
+const bolsaStore = createBolsaStore();
+const bolsaCloud = createBolsaCloudService();
+const pendingBolsaOffers = new Map();
+
+function getBolsaConfigPath() {
+  return path.join(app.getPath('userData'), 'bolsa-config.json');
+}
+
+function loadBolsaConfig() {
+  const defaults = {
+    host: 'creative.net.ar',
+    port: 22,
+    username: 'debian',
+    password: '',
+    remoteBasePath: '',
+  };
+  try {
+    const cfgPath = getBolsaConfigPath();
+    if (!fs.existsSync(cfgPath)) return defaults;
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    let password = '';
+    if (raw.passwordEncrypted && safeStorage && safeStorage.isEncryptionAvailable()) {
+      try {
+        password = safeStorage.decryptString(Buffer.from(raw.passwordEncrypted, 'base64'));
+      } catch {
+        password = '';
+      }
+    } else if (typeof raw.passwordPlain === 'string') {
+      password = raw.passwordPlain;
+    }
+    return {
+      host: raw.host || defaults.host,
+      port: Number(raw.port) || 22,
+      username: raw.username || defaults.username,
+      password,
+      remoteBasePath: raw.remoteBasePath || '',
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveBolsaConfig(partial = {}) {
+  const current = loadBolsaConfig();
+  const next = {
+    host: partial.host !== undefined ? String(partial.host).trim() : current.host,
+    port: partial.port !== undefined ? Number(partial.port) || 22 : current.port,
+    username: partial.username !== undefined ? String(partial.username).trim() : current.username,
+    password: partial.password !== undefined && partial.password !== '' ? String(partial.password) : current.password,
+    remoteBasePath: partial.remoteBasePath !== undefined ? String(partial.remoteBasePath).trim() : current.remoteBasePath,
+  };
+  const diskObj = {
+    host: next.host,
+    port: next.port,
+    username: next.username,
+    remoteBasePath: next.remoteBasePath,
+  };
+  if (next.password) {
+    if (safeStorage && safeStorage.isEncryptionAvailable()) {
+      diskObj.passwordEncrypted = safeStorage.encryptString(next.password).toString('base64');
+    } else {
+      diskObj.passwordPlain = next.password;
+    }
+  }
+  fs.writeFileSync(getBolsaConfigPath(), JSON.stringify(diskObj, null, 2));
+  return next;
+}
+
+function deliverBolsaTendederoText(text) {
+  if (typeof text !== 'string' || !text.trim()) return;
+  clipboard.writeText(text);
+  tendederoStore.addText(text);
+  emitTendederoUpdate();
+}
+
+function deliverBolsaTendederoImage(buf) {
+  if (!buf || buf.length === 0) return;
+  const img = nativeImage.createFromBuffer(buf);
+  if (!img.isEmpty()) {
+    clipboard.writeImage(img);
+  }
+  tendederoStore.addImageBuffer(buf);
+  emitTendederoUpdate();
+}
+
+const bolsaLan = createBolsaLanService({
+  downloadsDir: app.getPath('downloads'),
+  onPeersUpdated: (peers) => {
+    if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+      bolsaWindow.webContents.send('bolsa-peers-updated', peers);
+    }
+  },
+  onIncomingOffer: (offer) => showBolsaNotifyWindow(offer),
+  onDeliverTendederoText: deliverBolsaTendederoText,
+  onDeliverTendederoImage: deliverBolsaTendederoImage,
+  onTransferCompleted: (summary) => {
+    if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+      bolsaWindow.webContents.send('bolsa-delivery-done', summary);
+    }
+    try {
+      const n = new Notification({
+        title: `Bolsa · Recibido de ${summary.senderHostname}`,
+        body: `${summary.downloadedFiles.length} archivo(s) en Descargas · ${summary.tendederoCount} recorte(s) en portapapeles`,
+      });
+      n.show();
+    } catch {}
+  },
+});
 const weatherService = createWeatherService();
 const pingMonitor = createPingManager({
   onUpdate: (pingState) => {
@@ -1288,6 +1401,128 @@ function startTendederoWatcher() {
   }, 1200);
 }
 
+// ─── Bolsa (Cloud 48h + LAN Transfer) ─────────────────────────────────────────
+function getBolsaBounds() {
+  const fb = loadConfig().floatingBar || {};
+  const pos = fb.tendederoPosition || 'top';
+  const b = getEdgeBounds(pos, { width: 520, height: 520 }, { width: 460, height: 540 });
+  const barVisible =
+    fb.enabled &&
+    (fb.alwaysVisible || (floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()));
+
+  if (barVisible && (fb.position || 'top') === pos) {
+    if (pos === 'top') b.y += 84;
+    else if (pos === 'bottom') b.y -= 84;
+    else if (pos === 'left') b.x += 92;
+    else if (pos === 'right') b.x -= 92;
+  }
+  return b;
+}
+
+function createBolsaWindow() {
+  if (bolsaWindow && !bolsaWindow.isDestroyed()) return bolsaWindow;
+  const b = getBolsaBounds();
+  bolsaWindow = new BrowserWindow({
+    x: b.x,
+    y: b.y,
+    width: b.width,
+    height: b.height,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: false,
+    },
+  });
+  bolsaWindow.setAlwaysOnTop(true, 'floating');
+  bolsaWindow.loadFile(path.join(__dirname, 'bolsa.html'));
+  bolsaWindow.on('closed', () => {
+    bolsaWindow = null;
+  });
+  return bolsaWindow;
+}
+
+function showBolsaWindow() {
+  const win = createBolsaWindow();
+  win.setBounds(getBolsaBounds(), false);
+  bolsaLan.discoverNow();
+  emitBolsaUpdate();
+  if (!win.isVisible()) {
+    win.show();
+  }
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.moveTop();
+}
+
+function emitBolsaUpdate() {
+  const items = bolsaStore.listItems();
+  if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+    bolsaWindow.webContents.send('bolsa-updated', items);
+  }
+  if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+    floatingBarWindow.webContents.send('bolsa-updated', items);
+  }
+}
+
+function showBolsaNotifyWindow(offer) {
+  return new Promise((resolve) => {
+    if (bolsaNotifyWindow && !bolsaNotifyWindow.isDestroyed()) {
+      try { bolsaNotifyWindow.destroy(); } catch {}
+      bolsaNotifyWindow = null;
+    }
+
+    const { workArea } = screen.getPrimaryDisplay();
+    const width = 370;
+    const height = 190;
+    const x = workArea.x + workArea.width - width - 18;
+    const y = workArea.y + workArea.height - height - 18;
+
+    pendingBolsaOffers.set(offer.transferId, resolve);
+
+    bolsaNotifyWindow = new BrowserWindow({
+      x,
+      y,
+      width,
+      height,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      hasShadow: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        nodeIntegration: false,
+        contextIsolation: true,
+      },
+    });
+    bolsaNotifyWindow.setAlwaysOnTop(true, 'screen-saver');
+    bolsaNotifyWindow.loadFile(path.join(__dirname, 'bolsa-notify.html'));
+    bolsaNotifyWindow.webContents.once('did-finish-load', () => {
+      if (bolsaNotifyWindow && !bolsaNotifyWindow.isDestroyed()) {
+        bolsaNotifyWindow.webContents.send('bolsa-incoming-offer', offer);
+        bolsaNotifyWindow.showInactive();
+      }
+    });
+    bolsaNotifyWindow.on('closed', () => {
+      bolsaNotifyWindow = null;
+      const pending = pendingBolsaOffers.get(offer.transferId);
+      if (pending) {
+        pendingBolsaOffers.delete(offer.transferId);
+        pending(false);
+      }
+    });
+  });
+}
+
 // ─── App Lifecycle ────────────────────────────────────────────────────────────
 app.whenReady().then(() => {
   const hasHiddenFlag = process.argv.includes('--hidden');
@@ -1305,6 +1540,7 @@ app.whenReady().then(() => {
   initZabbixService();
   initControlOttService();
   initGmailService();
+  bolsaLan.start().catch(() => {});
 });
 
 app.on('activate', () => {
@@ -1331,6 +1567,15 @@ app.on('before-quit', () => {
     tendederoWindow.destroy();
     tendederoWindow = null;
   }
+  if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+    bolsaWindow.destroy();
+    bolsaWindow = null;
+  }
+  if (bolsaNotifyWindow && !bolsaNotifyWindow.isDestroyed()) {
+    bolsaNotifyWindow.destroy();
+    bolsaNotifyWindow = null;
+  }
+  bolsaLan.stop().catch(() => {});
   stopWallpaperWindow();
   if (nativeHelper && !nativeHelper.killed) {
     sendNativeCommand({ cmd: 'exit' });
@@ -1534,7 +1779,29 @@ ipcMain.handle('list-apps', async () => {
       if (!seen.has(item.name)) seen.set(item.name, item);
     }
   }
-  return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 150);
+  try {
+    const stdout = await new Promise((resolve) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-Command', 'Get-StartApps | ConvertTo-Json -Compress'],
+        { timeout: 6000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+        (err, out) => resolve(err ? '' : String(out || ''))
+      );
+    });
+    if (stdout.trim()) {
+      const parsed = JSON.parse(stdout);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      for (const app of list) {
+        const name = String(app?.Name || '').trim();
+        const appId = String(app?.AppID || '').trim();
+        if (!name || !appId) continue;
+        if (!seen.has(name)) {
+          seen.set(name, { name, path: `shell:AppsFolder\\${appId}` });
+        }
+      }
+    }
+  } catch {}
+  return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
 });
 
 ipcMain.on('close-window', () => {
@@ -1580,6 +1847,185 @@ ipcMain.on('tendedero-hide', () => {
   }
 });
 
+// ─── Bolsa IPCs ───────────────────────────────────────────────────────────────
+ipcMain.handle('bolsa-get-state', () => ({
+  items: bolsaStore.listItems(),
+  peers: bolsaLan.listPeers(),
+}));
+
+ipcMain.handle('bolsa-add-files', (event, filePaths) => {
+  const list = Array.isArray(filePaths) ? filePaths : [];
+  let addedCount = 0;
+  for (const fp of list) {
+    const res = bolsaStore.addFile(fp);
+    if (res.added) addedCount += 1;
+  }
+  if (addedCount > 0) emitBolsaUpdate();
+  return { ok: true, addedCount, items: bolsaStore.listItems() };
+});
+
+ipcMain.handle('bolsa-pick-files', async () => {
+  const res = await dialog.showOpenDialog(bolsaWindow || mainWindow, {
+    properties: ['openFile', 'multiSelections'],
+    title: 'Agregar archivos a la Bolsa',
+  });
+  if (res.canceled || !Array.isArray(res.filePaths)) return { ok: false, items: bolsaStore.listItems() };
+  let addedCount = 0;
+  for (const fp of res.filePaths) {
+    const addRes = bolsaStore.addFile(fp);
+    if (addRes.added) addedCount += 1;
+  }
+  if (addedCount > 0) emitBolsaUpdate();
+  return { ok: true, addedCount, items: bolsaStore.listItems() };
+});
+
+ipcMain.handle('bolsa-add-tendedero-item', (event, captureId) => {
+  const cap = tendederoStore.listCaptures().find((c) => c.id === captureId);
+  if (!cap) return { ok: false, reason: 'NOT_FOUND' };
+  const res = bolsaStore.addTendederoItem(cap);
+  if (res.added) emitBolsaUpdate();
+  return { ok: res.added, reason: res.reason, items: bolsaStore.listItems() };
+});
+
+ipcMain.handle('bolsa-remove-item', (event, id) => {
+  const ok = bolsaStore.removeItem(id);
+  if (ok) emitBolsaUpdate();
+  return { ok, items: bolsaStore.listItems() };
+});
+
+ipcMain.handle('bolsa-clear', () => {
+  bolsaStore.clear();
+  emitBolsaUpdate();
+  return { ok: true, items: [] };
+});
+
+ipcMain.handle('bolsa-get-config', () => {
+  const cfg = loadBolsaConfig();
+  return {
+    host: cfg.host,
+    port: cfg.port,
+    username: cfg.username,
+    hasPassword: Boolean(cfg.password),
+    remoteBasePath: cfg.remoteBasePath,
+  };
+});
+
+ipcMain.handle('bolsa-save-config', (event, partial) => {
+  const next = saveBolsaConfig(partial);
+  return {
+    ok: true,
+    config: {
+      host: next.host,
+      port: next.port,
+      username: next.username,
+      hasPassword: Boolean(next.password),
+      remoteBasePath: next.remoteBasePath,
+    },
+  };
+});
+
+ipcMain.handle('bolsa-test-cloud', async (event, overrideCfg) => {
+  const saved = loadBolsaConfig();
+  const cfg = {
+    ...saved,
+    ...(overrideCfg || {}),
+    password: overrideCfg?.password ? overrideCfg.password : saved.password,
+  };
+  try {
+    const res = await bolsaCloud.testConnection(cfg);
+    return { ok: true, remoteRoot: res.remoteRoot };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Error de conexión SFTP' };
+  }
+});
+
+ipcMain.handle('bolsa-send-cloud', async () => {
+  const items = bolsaStore.listItems();
+  if (items.length === 0) return { ok: false, error: 'La Bolsa está vacía.' };
+  const cfg = loadBolsaConfig();
+  try {
+    const result = await bolsaCloud.uploadItems(cfg, items, {
+      onProgress: (p) => {
+        if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+          bolsaWindow.webContents.send('bolsa-progress', p);
+        }
+      },
+    });
+    return { ok: true, ...result };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Error al subir a la nube' };
+  }
+});
+
+ipcMain.handle('bolsa-download-code', async (event, rawCode) => {
+  const cfg = loadBolsaConfig();
+  try {
+    const res = await bolsaCloud.downloadByCode(cfg, rawCode, {
+      downloadsDir: app.getPath('downloads'),
+      onProgress: (p) => {
+        if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+          bolsaWindow.webContents.send('bolsa-progress', p);
+        }
+      },
+      onDeliverTendederoText: deliverBolsaTendederoText,
+      onDeliverTendederoImage: deliverBolsaTendederoImage,
+    });
+    return { ok: true, ...res };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Error al descargar código', code: err.code };
+  }
+});
+
+ipcMain.handle('bolsa-refresh-peers', () => {
+  bolsaLan.discoverNow();
+  return bolsaLan.listPeers();
+});
+
+ipcMain.handle('bolsa-send-lan', async (event, peerId) => {
+  const items = bolsaStore.listItems();
+  if (items.length === 0) return { ok: false, error: 'La Bolsa está vacía.' };
+  const peer = bolsaLan.listPeers().find((p) => p.id === peerId);
+  if (!peer) return { ok: false, error: 'El equipo ya no está disponible en la red.' };
+  try {
+    const res = await bolsaLan.sendToPeer(peer, items, {
+      onStatus: (st) => {
+        if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+          bolsaWindow.webContents.send('bolsa-progress', st);
+        }
+      },
+      onProgress: (p) => {
+        if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+          bolsaWindow.webContents.send('bolsa-progress', p);
+        }
+      },
+    });
+    return { ok: true, ...res };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Error al enviar por red local' };
+  }
+});
+
+ipcMain.on('bolsa-offer-respond', (event, { transferId, accepted }) => {
+  const resolver = pendingBolsaOffers.get(transferId);
+  if (resolver) {
+    pendingBolsaOffers.delete(transferId);
+    resolver(Boolean(accepted));
+  }
+  if (bolsaNotifyWindow && !bolsaNotifyWindow.isDestroyed()) {
+    bolsaNotifyWindow.close();
+  }
+});
+
+ipcMain.on('bolsa-open-downloads', () => {
+  shell.openPath(app.getPath('downloads'));
+});
+
+ipcMain.on('bolsa-hide', () => {
+  if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+    bolsaWindow.hide();
+  }
+});
+
 // ─── Floating Bar IPCs ────────────────────────────────────────────────────────
 ipcMain.handle('floating-bar-get-state', async () => {
   const cfg = loadConfig().floatingBar || {};
@@ -1596,6 +2042,7 @@ ipcMain.handle('floating-bar-get-state', async () => {
     config: { ...cfg, favorites },
     openWindows: openWindowsCache,
     tendederoCount: tendederoStore.listCaptures().length,
+    bolsaCount: bolsaStore.listItems().length,
   };
 });
 
@@ -1853,6 +2300,14 @@ ipcMain.on('floating-bar-toggle-tendedero', () => {
     tendederoWindow.hide();
   } else {
     showTendederoWindow({ autoHideMs: 0 });
+  }
+});
+
+ipcMain.on('floating-bar-toggle-bolsa', () => {
+  if (bolsaWindow && !bolsaWindow.isDestroyed() && bolsaWindow.isVisible()) {
+    bolsaWindow.hide();
+  } else {
+    showBolsaWindow();
   }
 });
 
@@ -2487,6 +2942,33 @@ async function getRemoteDeckState() {
     })
   );
 
+  const favoriteApps = await Promise.all(
+    (fb.favorites || []).slice(0, 24).map(async (item) => {
+      const p = item.path || '';
+      const isLnk = String(p).toLowerCase().endsWith('.lnk');
+      const icon = (item.icon && !isLnk) ? item.icon : (p ? await getCachedFileIcon(p) : '');
+      return {
+        name: item.name || path.basename(p, path.extname(p)) || 'App',
+        path: p,
+        icon: icon || item.icon || '',
+      };
+    })
+  );
+
+  const openApps = await Promise.all(
+    (openWindowsCache || []).slice(0, 24).map(async (w) => {
+      const p = w.exe || w.path || '';
+      const icon = w.icon || (p ? await getCachedFileIcon(p) : '');
+      return {
+        hwnd: w.hwnd || '',
+        name: w.processName || w.title || w.name || 'Ventana',
+        title: w.title || w.processName || w.name || '',
+        path: p,
+        icon: icon || '',
+      };
+    })
+  );
+
   let w = weatherService.getCachedWeather ? weatherService.getCachedWeather() : null;
   if (!w) weatherService.getWeather(false).catch(() => {});
   const weatherSummary = w && w.current
@@ -2518,6 +3000,8 @@ async function getRemoteDeckState() {
     countdown: getCountdownSnapshot(),
     dockEnabled: showWebFavs || showWebOpen,
     dockApps,
+    favoriteApps,
+    openApps,
     tendedero: captures,
     zabbix: zabbixService.getState(),
     controlOtt: controlOttService.getState(),
@@ -2556,6 +3040,12 @@ async function handleRemoteAction(action, payload = {}) {
       return { ok: false, error: 'Sin contenido para copiar' };
     case 'launch-app':
       return windowsActions.executeAction('open-app', payload);
+    case 'focus-window':
+      if (payload?.hwnd) {
+        sendNativeCommand({ cmd: 'focus-window', hwnd: payload.hwnd });
+        return { ok: true };
+      }
+      return { ok: false, error: 'Sin hwnd' };
     case 'ping-start':
       return pingMonitor.start(payload?.target);
     case 'ping-stop':
