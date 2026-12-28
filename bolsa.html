@@ -323,7 +323,7 @@
 
       <div class="section">
         <div class="section-title">
-          <span>Nube · creative.net.ar (48 h)</span>
+          <span>Nube · Google Drive (48 h)</span>
           <button class="btn btn-primary" id="btn-send-cloud">Enviar a la Nube</button>
         </div>
         <div class="code-result" id="code-result">
@@ -559,7 +559,7 @@
       }
       const btn = document.getElementById('btn-send-cloud');
       btn.disabled = true;
-      setStatus('Subiendo a creative.net.ar...');
+      setStatus('Subiendo a Google Drive...');
       setProgress(5);
       const res = await window.electronAPI.bolsaSendCloud();
       btn.disabled = false;

@@ -88,7 +88,21 @@ function getBolsaConfigPath() {
   return path.join(app.getPath('userData'), 'bolsa-config.json');
 }
 
+function getBolsaGDrivePath() {
+  return path.join(app.getPath('userData'), 'bolsa-gdrive.json');
+}
+
 function loadBolsaConfig() {
+  try {
+    const gdrivePath = getBolsaGDrivePath();
+    if (fs.existsSync(gdrivePath)) {
+      const gd = JSON.parse(fs.readFileSync(gdrivePath, 'utf8'));
+      if (gd && gd.provider === 'gdrive-oauth' && gd.refreshToken && gd.folderId) {
+        return gd;
+      }
+    }
+  } catch {}
+
   const defaults = {
     host: 'jabcontrol.duckdns.org',
     port: 22,
