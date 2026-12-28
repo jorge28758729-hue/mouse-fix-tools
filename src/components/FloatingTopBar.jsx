@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow, Activity, Settings, Tv, Mail } from 'lucide-react';
+import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, ShoppingBag, AppWindow, Activity, Settings, Tv, Mail } from 'lucide-react';
 import ClockWidget from './ClockWidget';
 
 const HOVER_VARIANTS = {
@@ -220,6 +220,7 @@ export default function FloatingTopBar() {
   const [openWindows, setOpenWindows] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [tendederoCount, setTendederoCount] = useState(0);
+  const [bolsaCount, setBolsaCount] = useState(0);
   const [weather, setWeather] = useState(null);
   const [pingState, setPingState] = useState(null);
   const [zabbixState, setZabbixState] = useState(null);
@@ -274,6 +275,7 @@ export default function FloatingTopBar() {
       if (res?.config) setConfig(res.config);
       if (Array.isArray(res?.openWindows)) setOpenWindows(res.openWindows);
       if (typeof res?.tendederoCount === 'number') setTendederoCount(res.tendederoCount);
+      if (typeof res?.bolsaCount === 'number') setBolsaCount(res.bolsaCount);
       setTimeout(updateScrollIndicators, 50);
     });
     window.electronAPI?.getSystemMetrics?.().then((res) => {
@@ -320,6 +322,9 @@ export default function FloatingTopBar() {
     });
     const offTend = window.electronAPI?.onTendederoUpdated?.((caps) => {
       setTendederoCount(Array.isArray(caps) ? caps.length : 0);
+    });
+    const offBolsa = window.electronAPI?.onBolsaUpdated?.((items) => {
+      setBolsaCount(Array.isArray(items) ? items.length : 0);
     });
     const offWeather = window.electronAPI?.onWeatherUpdate?.((w) => {
       if (w) setWeather(w);
@@ -375,6 +380,7 @@ export default function FloatingTopBar() {
       if (offWins) offWins();
       if (offMetrics) offMetrics();
       if (offTend) offTend();
+      if (offBolsa) offBolsa();
       if (offWeather) offWeather();
       if (offPing) offPing();
       if (offZabbix) offZabbix();
@@ -693,6 +699,23 @@ export default function FloatingTopBar() {
             {tendederoCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-cyan-500 text-black text-[9px] font-black">
                 {tendederoCount}
+              </span>
+            )}
+          </motion.button>
+
+          {/* Bolsa Quick Toggle */}
+          <motion.button
+            whileHover={hoverAnim}
+            animate={getClickAnimate('bolsa')}
+            onMouseEnter={(e) => showLabel(e, `Bolsa (${bolsaCount})`)}
+            onMouseLeave={hideLabel}
+            onClick={(e) => triggerClickAnim('bolsa', e, () => window.electronAPI?.toggleBolsaWindow?.())}
+            className="relative h-10 px-2.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 flex items-center gap-1.5 text-[11px] font-bold text-sky-300 shrink-0 cursor-pointer"
+          >
+            <ShoppingBag size={15} />
+            {bolsaCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-sky-400 text-black text-[9px] font-black">
+                {bolsaCount}
               </span>
             )}
           </motion.button>

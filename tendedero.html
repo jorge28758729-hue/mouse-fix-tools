@@ -49,8 +49,13 @@
       display: flex;
       gap: 6px;
       -webkit-app-region: no-drag;
+      position: relative;
+      z-index: 5;
     }
     .btn {
+      -webkit-app-region: no-drag;
+      position: relative;
+      z-index: 5;
       background: rgba(255, 255, 255, 0.08);
       border: 1px solid rgba(255, 255, 255, 0.12);
       color: #e5e7eb;
@@ -154,8 +159,25 @@
       opacity: 0;
       transition: opacity 0.15s ease;
     }
-    .pin-card:hover .pin-del { opacity: 1; }
+    .pin-card:hover .pin-del,
+    .pin-card:hover .pin-bag { opacity: 1; }
     .pin-del:hover { background: #ef4444; }
+    .pin-bag {
+      position: absolute;
+      bottom: 3px;
+      right: 3px;
+      border-radius: 5px;
+      background: rgba(6, 182, 212, 0.85);
+      color: #031318;
+      border: none;
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1px 5px;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+    .pin-bag:hover { background: #22d3ee; }
     .zoom-preview {
       display: none;
       max-width: 94%;
@@ -238,7 +260,8 @@
       ropeEl.classList.add('vertical');
     }
 
-    function showToast() {
+    function showToast(msg = 'Copiado al portapapeles') {
+      toastEl.textContent = msg;
       toastEl.style.display = 'block';
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, 1200);
@@ -281,6 +304,10 @@
       list.slice(0, 8).forEach((cap) => {
         const card = document.createElement('div');
         card.className = 'pin-card';
+        card.draggable = true;
+        card.addEventListener('dragstart', (e) => {
+          e.dataTransfer?.setData('application/x-mousefix-tendedero', cap.id);
+        });
 
         if (cap.kind === 'text') {
           const txt = document.createElement('div');
@@ -315,7 +342,18 @@
           showToast();
         });
 
+        const bagBtn = document.createElement('button');
+        bagBtn.className = 'pin-bag';
+        bagBtn.textContent = '→ Bolsa';
+        bagBtn.title = 'Enviar a la Bolsa';
+        bagBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          await window.electronAPI.bolsaAddTendederoItem(cap.id);
+          showToast('Agregado a la Bolsa');
+        });
+
         card.appendChild(del);
+        card.appendChild(bagBtn);
         ropeEl.appendChild(card);
       });
     }
