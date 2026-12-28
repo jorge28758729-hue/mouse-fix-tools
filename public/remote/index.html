@@ -143,6 +143,14 @@
               <div id="summary-ott-main" class="summary-main">Sin fallas</div>
               <div id="summary-ott-sub" class="summary-sub">Esperando datos</div>
             </div>
+            <div id="summary-gmail-card" class="glass-card summary-card clickable">
+              <div class="summary-header">
+                <span class="summary-title">Gmail</span>
+                <span id="summary-gmail-badge" class="status-dot dot-muted"></span>
+              </div>
+              <div id="summary-gmail-main" class="summary-main">Sin correos</div>
+              <div id="summary-gmail-sub" class="summary-sub">Sin vincular</div>
+            </div>
           </div>
 
           <div class="glass-card">
@@ -260,6 +268,16 @@
           </div>
           <div id="ott-list" class="monitor-list">
             <div class="empty-state">Sin fallas activas</div>
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div class="summary-header" style="margin-bottom:8px;">
+            <div class="section-title" style="margin-bottom:0">Correos Gmail</div>
+            <button type="button" id="btn-gmail-restore" class="mini-btn hidden">Restaurar</button>
+          </div>
+          <div id="gmail-list" class="monitor-list">
+            <div class="empty-state">Sin correos nuevos</div>
           </div>
         </div>
 

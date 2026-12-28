@@ -409,8 +409,19 @@
     }
   });
 
-  ['summary-ping-card', 'summary-zabbix-card', 'summary-ott-card'].forEach((id) => {
+  ['summary-ping-card', 'summary-zabbix-card', 'summary-ott-card', 'summary-gmail-card'].forEach((id) => {
     document.getElementById(id)?.addEventListener('click', () => switchTab('monitores'));
+  });
+
+  document.getElementById('gmail-list')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-gmail-dismiss]');
+    if (btn) {
+      sendAction('gmail-dismiss', { id: btn.getAttribute('data-gmail-dismiss') }, () => fetchState());
+    }
+  });
+
+  document.getElementById('btn-gmail-restore')?.addEventListener('click', () => {
+    sendAction('gmail-restore', {}, () => fetchState());
   });
 
   deckView.addEventListener('click', (e) => {
@@ -781,6 +792,7 @@
     const ping = state.ping || {};
     const zabbix = state.zabbix || {};
     const controlOtt = state.controlOtt || {};
+    const gmail = state.gmail || {};
     const countdown = state.countdown || {};
     const reminders = state.reminders || [];
     const dockApps = state.dockApps || [];
@@ -791,7 +803,8 @@
     const hasPingAlert = Boolean(ping.hasAnyAlert);
     const hasZabbixAlert = Boolean(zabbix.hasAlert);
     const hasOttAlert = Boolean(controlOtt.hasAlert);
-    topbarAlertEl.classList.toggle('hidden', !(hasPingAlert || hasZabbixAlert || hasOttAlert));
+    const hasGmailAlert = Boolean(gmail.hasAlert);
+    topbarAlertEl.classList.toggle('hidden', !(hasPingAlert || hasZabbixAlert || hasOttAlert || hasGmailAlert));
 
     if (weather && weather.temp !== undefined && weather.temp !== null) {
       const tempRounded = Math.round(weather.temp);
@@ -851,9 +864,21 @@
       document.getElementById('summary-ott-sub').textContent = controlOtt.lastError || (controlOtt.connected ? `${controlOtt.totalChannels || 0} señales` : 'En espera');
     }
 
+    const gmailCard = document.getElementById('summary-gmail-card');
+    const gmailBadge = document.getElementById('summary-gmail-badge');
+    const gmailMessages = gmail.messages || [];
+    if (gmailCard && gmailBadge) {
+      gmailCard.classList.toggle('card-alert', hasGmailAlert);
+      gmailBadge.className = `status-dot ${hasGmailAlert ? 'dot-alert' : (gmail.connected ? 'dot-ok' : 'dot-muted')}`;
+      document.getElementById('summary-gmail-main').textContent = hasGmailAlert
+        ? `${gmail.unreadCount || gmailMessages.length} nuevo(s)`
+        : (gmail.configured ? 'Sin nuevos' : 'Sin vincular');
+      document.getElementById('summary-gmail-sub').textContent = gmail.lastError || gmail.email || 'En espera';
+    }
+
     // Monitors Tab badge
     const monTabBtn = tabNavEl.querySelector('[data-tab="monitores"]');
-    monTabBtn?.classList.toggle('tab-alert', hasPingAlert || hasZabbixAlert || hasOttAlert);
+    monTabBtn?.classList.toggle('tab-alert', hasPingAlert || hasZabbixAlert || hasOttAlert || hasGmailAlert);
 
     // Floating Liquid Glass Dock (Barra de Tareas con Iconos Reales + Efectos)
     if (dockApps.length === 0) {
@@ -947,6 +972,20 @@
       ottListEl.innerHTML = ottFailures.length === 0
         ? '<div class="empty-state">Sin fallas activas</div>'
         : ottFailures.map((f) => `<div class="monitor-item item-alert"><div class="monitor-top"><span>${esc((f.status || '').replace(/_/g, ' '))}</span><span><button type="button" class="mini-btn mini-btn-rose" data-ott-dismiss="${esc(f.incidentKey)}">×</button></span></div><div class="monitor-meta">${esc(f.name || '')}</div></div>`).join('');
+    }
+
+    const btnGmailRestore = document.getElementById('btn-gmail-restore');
+    if (btnGmailRestore) {
+      const dc = Number(gmail.dismissedCount) || 0;
+      btnGmailRestore.classList.toggle('hidden', dc <= 0);
+      btnGmailRestore.textContent = `Restaurar (${dc})`;
+    }
+
+    const gmailListEl = document.getElementById('gmail-list');
+    if (gmailListEl) {
+      gmailListEl.innerHTML = gmailMessages.length === 0
+        ? '<div class="empty-state">Sin correos nuevos</div>'
+        : gmailMessages.map((gm) => `<div class="monitor-item item-alert"><div class="monitor-top"><span>${esc(gm.from || '')}</span><span><button type="button" class="mini-btn mini-btn-rose" data-gmail-dismiss="${esc(gm.id)}">×</button></span></div><div class="monitor-meta">${esc(gm.subject || '')}</div></div>`).join('');
     }
 
     // Virtual Screen controls & preview

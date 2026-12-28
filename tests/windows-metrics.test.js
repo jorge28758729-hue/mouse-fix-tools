@@ -40,3 +40,17 @@ test('createMetricsCollector returns all fields expected by MonitorPopover', asy
   assert.equal(typeof m.upBps, 'number');
   assert.equal(typeof m.diskPct, 'number');
 });
+
+test('parseNetstatE parses Spanish and English netstat -e Bytes row', () => {
+  const { parseNetstatE } = require('../lib/windows-metrics');
+  const out = `
+Estadísticas de interfaz
+
+                                 Recibidos        Enviados
+
+Bytes                           1179415776       170434954
+Paquetes de unidifusión            6400676         6010520
+`;
+  assert.deepEqual(parseNetstatE(out), { rx: 1179415776, tx: 170434954 });
+  assert.equal(parseNetstatE('invalid'), null);
+});

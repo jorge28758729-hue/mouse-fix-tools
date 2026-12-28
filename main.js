@@ -12,6 +12,7 @@ const { createWindowsActions } = require('./lib/windows-actions');
 const { createZabbixService } = require('./lib/zabbix-service');
 const { createControlOttService, DEFAULT_CONTROL_OTT_URL } = require('./lib/control-ott-service');
 const { createWifiService } = require('./lib/wifi-service');
+const { createGmailService } = require('./lib/gmail-service');
 const { createWindowsScreenManager } = require('./lib/windows-screen');
 const { getDateKey, shouldTriggerReminder } = require('./lib/clock-tools');
 const {
@@ -105,6 +106,16 @@ const controlOttService = createControlOttService({
     }
     if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
       floatingBarWindow.webContents.send('control-ott-update', ottState);
+    }
+  },
+});
+const gmailService = createGmailService({
+  onUpdate: (gState) => {
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('gmail-update', gState);
+    }
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+      floatingBarWindow.webContents.send('gmail-update', gState);
     }
   },
 });
@@ -788,7 +799,7 @@ function createPopoverWindow() {
 
 function togglePopover({ tab = 'cpu' } = {}) {
   const win = createPopoverWindow();
-  const validTab = ['cpu', 'ram', 'net', 'battery', 'zabbix', 'tv'].includes(tab) ? tab : 'cpu';
+  const validTab = ['cpu', 'ram', 'net', 'battery', 'zabbix', 'tv', 'gmail'].includes(tab) ? tab : 'cpu';
 
   if (win.isVisible() && activePopoverTab === validTab) {
     win.hide();
@@ -841,7 +852,8 @@ function startMetricsLoop() {
   const tick = async () => {
     const barVisible = floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible();
     const popVisible = popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible();
-    if (!barVisible && !popVisible) return;
+    const webRunning = Boolean(remoteServer && remoteServer.getStatus && remoteServer.getStatus().running);
+    if (!barVisible && !popVisible && !webRunning) return;
     try {
       const m = await metricsCollector.collect();
       latestMetrics = m;
@@ -869,7 +881,7 @@ function startMetricsLoop() {
     } catch {}
   };
   tick();
-  metricsTimer = setInterval(tick, 2000);
+  metricsTimer = setInterval(tick, 1000);
 }
 
 // ─── WebView / Electron Video Wallpaper (WorkerW) ─────────────────────────────
@@ -1288,6 +1300,7 @@ app.whenReady().then(() => {
   initRemoteServer();
   initZabbixService();
   initControlOttService();
+  initGmailService();
 });
 
 app.on('activate', () => {
@@ -1302,6 +1315,7 @@ app.on('before-quit', () => {
   windowsScreen.stop();
   zabbixService.stopPolling();
   controlOttService.stopPolling();
+  gmailService.stopPolling();
   sendNativeCommand({ cmd: 'set-taskbar-visible', enabled: true });
   if (metricsTimer) clearInterval(metricsTimer);
   if (tendederoTimer) clearInterval(tendederoTimer);
@@ -2495,6 +2509,7 @@ async function getRemoteDeckState() {
     tendedero: captures,
     zabbix: zabbixService.getState(),
     controlOtt: controlOttService.getState(),
+    gmail: gmailService.getState(),
     virtualDisplay: windowsScreen.getState(),
   };
 }
@@ -2577,6 +2592,13 @@ async function handleRemoteAction(action, payload = {}) {
       return { ok: true, controlOtt: controlOttService.dismissProblem(payload?.incidentKey) };
     case 'control-ott-restore':
       return { ok: true, controlOtt: controlOttService.restoreDismissed() };
+    case 'gmail-refresh':
+      await gmailService.refresh();
+      return { ok: true, gmail: gmailService.getState() };
+    case 'gmail-dismiss':
+      return { ok: true, gmail: gmailService.dismissMessage(payload?.id) };
+    case 'gmail-restore':
+      return { ok: true, gmail: gmailService.restoreDismissed() };
     case 'get-processes': {
       const sortBy = payload?.sortBy === 'ram' ? 'ram' : 'cpu';
       const processes = await getTopProcesses({ sortBy, limit: 20 });
@@ -2775,3 +2797,74 @@ ipcMain.handle('wifi-open-settings', async () => {
   await shell.openExternal('ms-settings:network-wifi');
   return { ok: true };
 });
+
+function initGmailService() {
+  const g = loadConfig().gmail || {};
+  gmailService.configure(g);
+  if (g.enabled && g.email && g.appPassword) {
+    gmailService.startPolling();
+  }
+}
+
+ipcMain.handle('gmail-get-state', () => gmailService.getState());
+ipcMain.handle('gmail-get-config', () => {
+  const g = loadConfig().gmail || {};
+  return {
+    enabled: Boolean(g.enabled),
+    email: g.email || '',
+    hasPassword: Boolean(g.appPassword),
+    connected: Boolean(g.email && g.appPassword),
+    pollIntervalSec: g.pollIntervalSec || 30,
+    soundEnabled: g.soundEnabled !== false,
+  };
+});
+ipcMain.handle('gmail-save-config', async (event, nextG = {}) => {
+  const prev = loadConfig().gmail || {};
+  const merged = {
+    enabled: Boolean(nextG.enabled),
+    email: String(nextG.email !== undefined ? nextG.email : prev.email || '').trim(),
+    appPassword:
+      typeof nextG.appPassword === 'string' && nextG.appPassword.trim().length > 0
+        ? nextG.appPassword.trim()
+        : prev.appPassword || '',
+    pollIntervalSec: Number(nextG.pollIntervalSec) || 30,
+    soundEnabled: nextG.soundEnabled !== false,
+  };
+  saveConfig({ gmail: merged });
+  gmailService.configure(merged);
+  if (merged.enabled && merged.email && merged.appPassword) {
+    await gmailService.refresh();
+    gmailService.startPolling();
+  } else {
+    gmailService.stopPolling();
+  }
+  return gmailService.getState();
+});
+ipcMain.handle('gmail-test-connection', async (event, creds = {}) => {
+  const prev = loadConfig().gmail || {};
+  return gmailService.testConnection({
+    email: String(creds.email || prev.email || '').trim(),
+    appPassword:
+      typeof creds.appPassword === 'string' && creds.appPassword.trim().length > 0
+        ? creds.appPassword.trim()
+        : prev.appPassword || '',
+  });
+});
+ipcMain.handle('gmail-disconnect', () => {
+  const prev = loadConfig().gmail || {};
+  saveConfig({
+    gmail: {
+      ...prev,
+      enabled: false,
+      email: '',
+      appPassword: '',
+    },
+  });
+  return gmailService.disconnect();
+});
+ipcMain.handle('gmail-refresh', async () => {
+  await gmailService.refresh();
+  return gmailService.getState();
+});
+ipcMain.handle('gmail-dismiss', (event, id) => gmailService.dismissMessage(id));
+ipcMain.handle('gmail-restore', () => gmailService.restoreDismissed());

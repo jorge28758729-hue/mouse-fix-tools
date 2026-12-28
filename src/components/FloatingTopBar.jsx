@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow, Activity, Settings, Tv } from 'lucide-react';
+import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow, Activity, Settings, Tv, Mail } from 'lucide-react';
 import ClockWidget from './ClockWidget';
 
 const HOVER_VARIANTS = {
@@ -222,6 +222,7 @@ export default function FloatingTopBar() {
   const [pingState, setPingState] = useState(null);
   const [zabbixState, setZabbixState] = useState(null);
   const [controlOttState, setControlOttState] = useState(null);
+  const [gmailState, setGmailState] = useState(null);
   const [clickedId, setClickedId] = useState('');
   const [hoveredLabel, setHoveredLabel] = useState(null); // { text, x, y }
   const [scrollIndicators, setScrollIndicators] = useState({ prev: false, next: false });
@@ -235,6 +236,8 @@ export default function FloatingTopBar() {
   const ottInitializedRef = useRef(false);
   const prevZabbixIdsRef = useRef(new Set());
   const zabbixInitializedRef = useRef(false);
+  const prevGmailIdsRef = useRef(new Set());
+  const gmailInitializedRef = useRef(false);
 
   const isVertical = config.position === 'left' || config.position === 'right';
 
@@ -285,6 +288,13 @@ export default function FloatingTopBar() {
         setZabbixState(z);
         prevZabbixIdsRef.current = new Set((z.problems || []).map((p) => String(p.eventid)));
         zabbixInitializedRef.current = true;
+      }
+    });
+    window.electronAPI?.getGmailState?.().then((g) => {
+      if (g) {
+        setGmailState(g);
+        prevGmailIdsRef.current = new Set((g.messages || []).map((m) => String(m.id)));
+        gmailInitializedRef.current = true;
       }
     });
     window.electronAPI?.getControlOttState?.().then((ott) => {
@@ -341,6 +351,19 @@ export default function FloatingTopBar() {
       prevOttKeysRef.current = nextKeys;
       ottInitializedRef.current = true;
     });
+    const offGmail = window.electronAPI?.onGmailUpdate?.((g) => {
+      if (!g) return;
+      setGmailState(g);
+      const nextIds = new Set((g.messages || []).map((m) => String(m.id)));
+      if (gmailInitializedRef.current && g.enabled && g.soundEnabled !== false) {
+        const hasNewMail = Array.from(nextIds).some((id) => !prevGmailIdsRef.current.has(id));
+        if (hasNewMail) {
+          playTvAlertSound();
+        }
+      }
+      prevGmailIdsRef.current = nextIds;
+      gmailInitializedRef.current = true;
+    });
 
     return () => {
       window.removeEventListener('resize', syncCanvas);
@@ -354,6 +377,7 @@ export default function FloatingTopBar() {
       if (offPing) offPing();
       if (offZabbix) offZabbix();
       if (offOtt) offOtt();
+      if (offGmail) offGmail();
     };
   }, []);
 
@@ -802,6 +826,35 @@ export default function FloatingTopBar() {
                   >
                     <Tv size={12} />
                     <span>{controlOttState?.hasAlert ? `TV ${controlOttState.totalProblems}` : 'TV'}</span>
+                  </motion.button>
+                )}
+
+                {gmailState?.enabled && gmailState?.configured && (
+                  <motion.button
+                    whileHover={hoverAnim}
+                    animate={getClickAnimate('m-gmail')}
+                    onMouseEnter={(e) =>
+                      showLabel(
+                        e,
+                        gmailState.hasAlert
+                          ? `Gmail (${gmailState.email || 'Cuenta'}): ${gmailState.unreadCount} correo(s) nuevo(s)`
+                          : gmailState.lastError
+                          ? `Gmail Error: ${gmailState.lastError}`
+                          : `Gmail (${gmailState.email || 'Conectado'}): Sin correos nuevos`
+                      )
+                    }
+                    onMouseLeave={hideLabel}
+                    onClick={(e) => triggerClickAnim('m-gmail', e, () => window.electronAPI?.openMonitorPopover?.('gmail'))}
+                    className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
+                      gmailState.hasAlert
+                        ? 'bg-rose-500/30 border-rose-400/80 text-rose-100 animate-pulse'
+                        : gmailState.lastError
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                        : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                    }`}
+                  >
+                    <Mail size={12} />
+                    <span>{gmailState.hasAlert ? `MAIL ${gmailState.unreadCount}` : 'MAIL'}</span>
                   </motion.button>
                 )}
 

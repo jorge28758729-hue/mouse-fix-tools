@@ -153,6 +153,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   connectWifi: (payload) => ipcRenderer.invoke('wifi-connect', payload),
   disconnectWifi: () => ipcRenderer.invoke('wifi-disconnect'),
   openWindowsWifiSettings: () => ipcRenderer.invoke('wifi-open-settings'),
+  getGmailState: () => ipcRenderer.invoke('gmail-get-state'),
+  getGmailConfig: () => ipcRenderer.invoke('gmail-get-config'),
+  saveGmailConfig: (cfg) => ipcRenderer.invoke('gmail-save-config', cfg),
+  testGmailConnection: (creds) => ipcRenderer.invoke('gmail-test-connection', creds),
+  disconnectGmail: () => ipcRenderer.invoke('gmail-disconnect'),
+  refreshGmail: () => ipcRenderer.invoke('gmail-refresh'),
+  dismissGmailMessage: (id) => ipcRenderer.invoke('gmail-dismiss', id),
+  restoreGmailMessages: () => ipcRenderer.invoke('gmail-restore'),
+  onGmailUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('gmail-update', subscription);
+    return () => ipcRenderer.removeListener('gmail-update', subscription);
+  },
   onCountdownUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('countdown-update', subscription);

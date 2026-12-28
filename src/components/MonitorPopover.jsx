@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Cpu, MemoryStick, Wifi, Search, X, Lock, Skull, Zap, ArrowDown, ArrowUp, RefreshCw, Activity,
-  Battery, BatteryCharging, Plug, HeartPulse, RotateCw, HardDrive, ExternalLink, AlertTriangle, Play, Square, Tv, RotateCcw
+  Battery, BatteryCharging, Plug, HeartPulse, RotateCw, HardDrive, ExternalLink, AlertTriangle, Play, Square, Tv, RotateCcw, Mail
 } from 'lucide-react';
 
 function formatSpeed(bps) {
@@ -465,6 +465,8 @@ const MonitorPopover = () => {
   const [zabbixRefreshing, setZabbixRefreshing] = useState(false);
   const [controlOttState, setControlOttState] = useState(null);
   const [ottRefreshing, setOttRefreshing] = useState(false);
+  const [gmailState, setGmailState] = useState(null);
+  const [gmailRefreshing, setGmailRefreshing] = useState(false);
   const [wifiStatus, setWifiStatus] = useState(null);
   const [wifiNetworks, setWifiNetworks] = useState([]);
   const [wifiOpen, setWifiOpen] = useState(false);
@@ -532,7 +534,7 @@ const MonitorPopover = () => {
     });
 
     const offTab = window.electronAPI.onPopoverTab((nextTab) => {
-      if (['cpu', 'ram', 'net', 'battery', 'zabbix', 'tv'].includes(nextTab)) {
+      if (['cpu', 'ram', 'net', 'battery', 'zabbix', 'tv', 'gmail'].includes(nextTab)) {
         setTab(nextTab);
         setConfirmForcePid(null);
         setFeedback(null);
@@ -563,6 +565,12 @@ const MonitorPopover = () => {
     window.electronAPI.getWifiStatus?.().then((ws) => {
       if (ws) setWifiStatus(ws);
     });
+    window.electronAPI.getGmailState?.().then((g) => {
+      if (g) setGmailState(g);
+    });
+    const offGmail = window.electronAPI.onGmailUpdate?.((g) => {
+      if (g) setGmailState(g);
+    });
 
     return () => {
       offMetrics();
@@ -570,6 +578,7 @@ const MonitorPopover = () => {
       offPing?.();
       offZabbix?.();
       offOtt?.();
+      offGmail?.();
     };
   }, []);
 
@@ -757,6 +766,23 @@ const MonitorPopover = () => {
               <Tv size={12} className={controlOttState?.hasAlert ? 'text-rose-400 animate-pulse' : tab === 'tv' ? 'text-emerald-400' : ''} />
               <span>TV</span>
               {controlOttState?.hasAlert && (
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+              )}
+            </button>
+
+            <button
+              onClick={() => setTab('gmail')}
+              className={`relative flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10.5px] font-bold transition-all ${
+                tab === 'gmail'
+                  ? 'bg-white/12 text-white shadow-sm'
+                  : gmailState?.hasAlert
+                  ? 'text-rose-300 hover:text-rose-200'
+                  : 'text-white/50 hover:text-white/80'
+              }`}
+            >
+              <Mail size={12} className={gmailState?.hasAlert ? 'text-rose-400 animate-pulse' : tab === 'gmail' ? 'text-cyan-400' : ''} />
+              <span>Mail</span>
+              {gmailState?.hasAlert && (
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
               )}
             </button>
@@ -1367,6 +1393,112 @@ const MonitorPopover = () => {
                   No hay fallas activas visibles.
                 </div>
               )
+            )}
+          </div>
+        ) : tab === 'gmail' ? (
+          <div className="relative z-10 flex-1 p-3.5 flex flex-col gap-3 overflow-y-auto custom-scrollbar">
+            <div className={`border rounded-2xl p-3.5 flex items-center justify-between ${
+              gmailState?.hasAlert
+                ? 'bg-rose-500/15 border-rose-500/50'
+                : gmailState?.lastError
+                ? 'bg-amber-500/12 border-amber-400/35'
+                : 'bg-white/[0.04] border-white/10'
+            }`}>
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-white/55 truncate">
+                  Gmail {gmailState?.email ? `· ${gmailState.email}` : ''}
+                </div>
+                <div className={`text-sm font-black mt-0.5 ${
+                  gmailState?.hasAlert
+                    ? 'text-rose-200'
+                    : gmailState?.connected
+                    ? 'text-emerald-300'
+                    : 'text-white/70'
+                }`}>
+                  {!gmailState?.configured
+                    ? 'Sin vincular'
+                    : !gmailState?.enabled
+                    ? 'Desactivado'
+                    : gmailState.hasAlert
+                    ? `${gmailState.unreadCount} correo(s) nuevo(s)`
+                    : gmailState.lastError
+                    ? 'Error de conexión'
+                    : 'Bandeja al día (0 nuevos)'}
+                </div>
+                {gmailState?.lastError && (
+                  <div className="text-[10px] text-amber-200/80 mt-0.5">{gmailState.lastError}</div>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {gmailState?.dismissedCount > 0 && (
+                  <button
+                    onClick={async () => {
+                      const next = await window.electronAPI?.restoreGmailMessages?.();
+                      if (next) setGmailState(next);
+                    }}
+                    className="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-[10px] font-bold text-white/80 flex items-center gap-1 cursor-pointer"
+                    title="Restaurar alertas quitadas"
+                  >
+                    <RotateCcw size={11} />
+                    <span>Restaurar ({gmailState.dismissedCount})</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => window.electronAPI?.openExternalUrl?.('https://mail.google.com/')}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white/80 cursor-pointer"
+                  title="Abrir Gmail en el navegador"
+                >
+                  <ExternalLink size={14} />
+                </button>
+                <button
+                  onClick={async () => {
+                    setGmailRefreshing(true);
+                    try {
+                      const next = await window.electronAPI?.refreshGmail?.();
+                      if (next) setGmailState(next);
+                    } finally {
+                      setGmailRefreshing(false);
+                    }
+                  }}
+                  disabled={gmailRefreshing}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white/80 cursor-pointer disabled:opacity-50"
+                  title="Actualizar Gmail"
+                >
+                  <RefreshCw size={14} className={gmailRefreshing ? 'animate-spin' : ''} />
+                </button>
+              </div>
+            </div>
+
+            {!gmailState?.configured && (
+              <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3 text-[11px] text-white/60 leading-relaxed">
+                Vinculá tu cuenta desde <strong className="text-white">Ajustes → Barra Flotante → Integración Gmail (IMAP)</strong>.
+              </div>
+            )}
+
+            {gmailState?.messages?.length > 0 && (
+              <div className="space-y-1.5">
+                {gmailState.messages.map((m) => (
+                  <div key={m.id} className="bg-rose-500/15 border border-rose-500/40 rounded-xl p-2.5 space-y-1 text-rose-100">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="font-bold truncate text-cyan-200">{m.from}</span>
+                      <button
+                        onClick={async () => {
+                          const next = await window.electronAPI?.dismissGmailMessage?.(m.id);
+                          if (next) setGmailState(next);
+                        }}
+                        className="p-1 rounded-lg bg-black/30 hover:bg-black/50 text-white/70 hover:text-white cursor-pointer shrink-0"
+                        title="Quitar alerta"
+                      >
+                        <X size={11} />
+                      </button>
+                    </div>
+                    <div className="text-[11px] font-semibold leading-snug">{m.subject}</div>
+                    {m.snippet && (
+                      <div className="text-[10px] text-white/60 line-clamp-2">{m.snippet}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         ) : (
