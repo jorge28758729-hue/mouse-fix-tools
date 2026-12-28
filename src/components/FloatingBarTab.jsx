@@ -731,14 +731,17 @@ export default function FloatingBarTab({ config, onUpdate }) {
             </button>
             <button
               onClick={async () => {
-                const res = await window.electronAPI?.saveGmailConfig?.(gmailCfg);
+                const hasCreds = Boolean(gmailCfg.email && (gmailCfg.appPassword || gmailCfg.hasPassword));
+                const nextCfg = hasCreds && !gmailCfg.enabled ? { ...gmailCfg, enabled: true } : gmailCfg;
+                const res = await window.electronAPI?.saveGmailConfig?.(nextCfg);
                 setGmailCfg((prev) => ({
                   ...prev,
+                  enabled: nextCfg.enabled,
                   appPassword: '',
                   hasPassword: Boolean(prev.appPassword || prev.hasPassword),
                   connected: Boolean(prev.email && (prev.appPassword || prev.hasPassword)),
                 }));
-                setGmailFeedback(res?.lastError ? `Guardado (${res.lastError})` : 'Configuración Gmail guardada');
+                setGmailFeedback(res?.lastError ? `Guardado (${res.lastError})` : 'Configuración Gmail guardada y activa');
               }}
               className="px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black text-xs font-bold"
             >
