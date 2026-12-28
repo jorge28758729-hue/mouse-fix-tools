@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, AppWindow, Activity, Settings } from 'lucide-react';
+import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, ShoppingBag, AppWindow, Activity, Settings, Tv, Mail } from 'lucide-react';
 import ClockWidget from './ClockWidget';
 
 const HOVER_VARIANTS = {
@@ -163,6 +163,37 @@ function WhatsAppSvg() {
   );
 }
 
+function playTvAlertSound() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const tones = [
+      { freq: 880, start: 0, dur: 0.14 },
+      { freq: 660, start: 0.17, dur: 0.18 },
+    ];
+    tones.forEach(({ freq, start, dur }) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + start);
+      gain.gain.setValueAtTime(0.001, now + start);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + start);
+      osc.stop(now + start + dur + 0.02);
+    });
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 600);
+  } catch {
+    // Ignore audio errors
+  }
+}
+
 function formatShortBps(bps) {
   const v = Number(bps) || 0;
   if (v < 1024) return `${Math.round(v)}B`;
@@ -174,6 +205,8 @@ export default function FloatingTopBar() {
   const [config, setConfig] = useState({
     position: 'top',
     showStartButton: true,
+    showFavorites: true,
+    showOpenWindows: true,
     hoverAnimation: 'levitate',
     clickAnimation: 'fireworks',
     opacity: 0.82,
@@ -187,9 +220,12 @@ export default function FloatingTopBar() {
   const [openWindows, setOpenWindows] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [tendederoCount, setTendederoCount] = useState(0);
+  const [bolsaCount, setBolsaCount] = useState(0);
   const [weather, setWeather] = useState(null);
   const [pingState, setPingState] = useState(null);
   const [zabbixState, setZabbixState] = useState(null);
+  const [controlOttState, setControlOttState] = useState(null);
+  const [gmailState, setGmailState] = useState(null);
   const [clickedId, setClickedId] = useState('');
   const [hoveredLabel, setHoveredLabel] = useState(null); // { text, x, y }
   const [scrollIndicators, setScrollIndicators] = useState({ prev: false, next: false });
@@ -198,6 +234,13 @@ export default function FloatingTopBar() {
   const scrollRef = useRef(null);
   const scrollVelRef = useRef(0);
   const scrollRafRef = useRef(null);
+  const previewTimerRef = useRef(null);
+  const prevOttKeysRef = useRef(new Set());
+  const ottInitializedRef = useRef(false);
+  const prevZabbixIdsRef = useRef(new Set());
+  const zabbixInitializedRef = useRef(false);
+  const prevGmailIdsRef = useRef(new Set());
+  const gmailInitializedRef = useRef(false);
 
   const isVertical = config.position === 'left' || config.position === 'right';
 
@@ -232,6 +275,7 @@ export default function FloatingTopBar() {
       if (res?.config) setConfig(res.config);
       if (Array.isArray(res?.openWindows)) setOpenWindows(res.openWindows);
       if (typeof res?.tendederoCount === 'number') setTendederoCount(res.tendederoCount);
+      if (typeof res?.bolsaCount === 'number') setBolsaCount(res.bolsaCount);
       setTimeout(updateScrollIndicators, 50);
     });
     window.electronAPI?.getSystemMetrics?.().then((res) => {
@@ -244,7 +288,25 @@ export default function FloatingTopBar() {
       if (p) setPingState(p);
     });
     window.electronAPI?.getZabbixState?.().then((z) => {
-      if (z) setZabbixState(z);
+      if (z) {
+        setZabbixState(z);
+        prevZabbixIdsRef.current = new Set((z.problems || []).map((p) => String(p.eventid)));
+        zabbixInitializedRef.current = true;
+      }
+    });
+    window.electronAPI?.getGmailState?.().then((g) => {
+      if (g) {
+        setGmailState(g);
+        prevGmailIdsRef.current = new Set((g.messages || []).map((m) => String(m.id)));
+        gmailInitializedRef.current = true;
+      }
+    });
+    window.electronAPI?.getControlOttState?.().then((ott) => {
+      if (ott) {
+        setControlOttState(ott);
+        prevOttKeysRef.current = new Set((ott.failures || []).map((f) => f.incidentKey));
+        ottInitializedRef.current = true;
+      }
     });
 
     const offCfg = window.electronAPI?.onFloatingBarConfig?.((cfg) => {
@@ -261,6 +323,9 @@ export default function FloatingTopBar() {
     const offTend = window.electronAPI?.onTendederoUpdated?.((caps) => {
       setTendederoCount(Array.isArray(caps) ? caps.length : 0);
     });
+    const offBolsa = window.electronAPI?.onBolsaUpdated?.((items) => {
+      setBolsaCount(Array.isArray(items) ? items.length : 0);
+    });
     const offWeather = window.electronAPI?.onWeatherUpdate?.((w) => {
       if (w) setWeather(w);
     });
@@ -268,25 +333,65 @@ export default function FloatingTopBar() {
       if (p) setPingState(p);
     });
     const offZabbix = window.electronAPI?.onZabbixUpdate?.((z) => {
-      if (z) setZabbixState(z);
+      if (!z) return;
+      setZabbixState(z);
+      const nextIds = new Set((z.problems || []).map((p) => String(p.eventid)));
+      if (zabbixInitializedRef.current && z.enabled) {
+        const hasNewProblem = Array.from(nextIds).some((id) => !prevZabbixIdsRef.current.has(id));
+        if (hasNewProblem) {
+          playTvAlertSound();
+        }
+      }
+      prevZabbixIdsRef.current = nextIds;
+      zabbixInitializedRef.current = true;
+    });
+    const offOtt = window.electronAPI?.onControlOttUpdate?.((ott) => {
+      if (!ott) return;
+      setControlOttState(ott);
+      const nextKeys = new Set((ott.failures || []).map((f) => f.incidentKey));
+      if (ottInitializedRef.current && ott.enabled !== false && ott.soundEnabled !== false) {
+        const hasNewFailure = Array.from(nextKeys).some((k) => !prevOttKeysRef.current.has(k));
+        if (hasNewFailure) {
+          playTvAlertSound();
+        }
+      }
+      prevOttKeysRef.current = nextKeys;
+      ottInitializedRef.current = true;
+    });
+    const offGmail = window.electronAPI?.onGmailUpdate?.((g) => {
+      if (!g) return;
+      setGmailState(g);
+      const nextIds = new Set((g.messages || []).map((m) => String(m.id)));
+      if (gmailInitializedRef.current && g.enabled && g.soundEnabled !== false) {
+        const hasNewMail = Array.from(nextIds).some((id) => !prevGmailIdsRef.current.has(id));
+        if (hasNewMail) {
+          playTvAlertSound();
+        }
+      }
+      prevGmailIdsRef.current = nextIds;
+      gmailInitializedRef.current = true;
     });
 
     return () => {
       window.removeEventListener('resize', syncCanvas);
       if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
       if (offCfg) offCfg();
       if (offWins) offWins();
       if (offMetrics) offMetrics();
       if (offTend) offTend();
+      if (offBolsa) offBolsa();
       if (offWeather) offWeather();
       if (offPing) offPing();
       if (offZabbix) offZabbix();
+      if (offOtt) offOtt();
+      if (offGmail) offGmail();
     };
   }, []);
 
   useEffect(() => {
     updateScrollIndicators();
-  }, [openWindows, config.favorites, isVertical]);
+  }, [openWindows, config.favorites, config.showFavorites, config.showOpenWindows, isVertical]);
 
   const startAutoScrollLoop = () => {
     if (scrollRafRef.current) return;
@@ -327,6 +432,11 @@ export default function FloatingTopBar() {
   const handleBarMouseLeave = () => {
     scrollVelRef.current = 0;
     window.electronAPI?.hideBarTooltip?.();
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    window.electronAPI?.hideWindowPreview?.();
   };
 
   const showLabel = (e, text) => {
@@ -341,6 +451,40 @@ export default function FloatingTopBar() {
 
   const hideLabel = () => {
     window.electronAPI?.hideBarTooltip?.();
+  };
+
+  const showWindowPreview = (e, win) => {
+    if (!win) return;
+    if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const screenX = window.screenX + rect.left + rect.width / 2;
+    const screenY = config.position === 'bottom'
+      ? window.screenY + rect.top
+      : config.position === 'right'
+      ? window.screenY + rect.top + rect.height / 2
+      : config.position === 'left'
+      ? window.screenY + rect.top + rect.height / 2
+      : window.screenY + rect.bottom;
+    const payload = {
+      hwnd: win.hwnd,
+      title: win.title,
+      proc: win.proc,
+      icon: win.icon || null,
+      screenX: config.position === 'left' ? window.screenX + rect.right : config.position === 'right' ? window.screenX + rect.left : screenX,
+      screenY,
+    };
+    previewTimerRef.current = setTimeout(() => {
+      previewTimerRef.current = null;
+      window.electronAPI?.showWindowPreview?.(payload);
+    }, 180);
+  };
+
+  const hideWindowPreview = () => {
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    window.electronAPI?.hideWindowPreview?.();
   };
 
   const triggerClickAnim = (id, event, actionFn) => {
@@ -384,7 +528,7 @@ export default function FloatingTopBar() {
           borderColor: 'rgba(255,255,255,0.16)',
         }}
         className={`relative backdrop-blur-2xl border shadow-[0_14px_40px_rgba(0,0,0,0.55)] rounded-2xl p-1.5 flex items-center ${
-          isVertical ? 'flex-col max-h-[94vh]' : 'flex-row max-w-[96vw]'
+          isVertical ? 'flex-col max-h-[96vh]' : 'flex-row max-w-[98vw]'
         }`}
       >
         {/* Delicate edge overflow indicator lines */}
@@ -411,7 +555,7 @@ export default function FloatingTopBar() {
           onMouseMove={handleBarMouseMove}
           onMouseLeave={handleBarMouseLeave}
           className={`no-scrollbar flex-1 min-w-0 flex items-center gap-2 px-1 py-0.5 ${
-            isVertical ? 'flex-col overflow-y-auto max-h-[74vh]' : 'flex-row overflow-x-auto max-w-[78vw]'
+            isVertical ? 'flex-col overflow-y-auto max-h-[84vh]' : 'flex-row overflow-x-auto max-w-[90vw]'
           }`}
         >
           {/* Optional Windows Start Button */}
@@ -422,6 +566,11 @@ export default function FloatingTopBar() {
               onMouseEnter={(e) => showLabel(e, 'Inicio de Windows')}
               onMouseLeave={hideLabel}
               onClick={(e) => triggerClickAnim('start', e, () => window.electronAPI?.openStartMenu?.())}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                hideLabel();
+                window.electronAPI?.openBarContextMenu?.({ kind: 'start' });
+              }}
               className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center shrink-0 cursor-pointer"
             >
               <svg width="17" height="17" viewBox="0 0 16 16" fill="none">
@@ -434,7 +583,7 @@ export default function FloatingTopBar() {
           )}
 
           {/* Favorite Apps (Real Icons, name on hover) */}
-          {(config.favorites || []).length > 0 && (
+          {config.showFavorites !== false && (config.favorites || []).length > 0 && (
             <>
               <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
               {(config.favorites || []).map((fav) => (
@@ -447,6 +596,15 @@ export default function FloatingTopBar() {
                   onClick={(e) =>
                     triggerClickAnim(`fav-${fav.path}`, e, () => window.electronAPI?.launchFavoriteApp?.(fav.path))
                   }
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    hideLabel();
+                    window.electronAPI?.openBarContextMenu?.({
+                      kind: 'favorite',
+                      path: fav.path,
+                      name: fav.name,
+                    });
+                  }}
                   className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center shrink-0 cursor-pointer overflow-hidden p-1.5"
                 >
                   {fav.icon ? (
@@ -460,7 +618,7 @@ export default function FloatingTopBar() {
           )}
 
           {/* Open Windows (Real Icons, name on hover) */}
-          {openWindows.length > 0 && (
+          {config.showOpenWindows !== false && openWindows.length > 0 && (
             <>
               <div className={isVertical ? 'w-6 h-px bg-white/10 shrink-0' : 'w-px h-6 bg-white/10 shrink-0'} />
               {openWindows.map((win, idx) => {
@@ -473,20 +631,23 @@ export default function FloatingTopBar() {
                   key={win.hwnd}
                   whileHover={hoverAnim}
                   animate={getClickAnimate(`win-${win.hwnd}`)}
-                  onMouseEnter={(e) =>
-                    showLabel(
-                      e,
-                      badge
-                        ? `${win.proc} (${badge.profileName}) — ${win.title}`
-                        : win.proc
-                        ? `${win.proc} — ${win.title}`
-                        : win.title
-                    )
-                  }
-                  onMouseLeave={hideLabel}
-                  onClick={(e) =>
-                    triggerClickAnim(`win-${win.hwnd}`, e, () => window.electronAPI?.focusOpenWindow?.(win.hwnd))
-                  }
+                  onMouseEnter={(e) => showWindowPreview(e, win)}
+                  onMouseLeave={hideWindowPreview}
+                  onClick={(e) => {
+                    hideWindowPreview();
+                    triggerClickAnim(`win-${win.hwnd}`, e, () => window.electronAPI?.focusOpenWindow?.(win.hwnd));
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    hideWindowPreview();
+                    window.electronAPI?.openBarContextMenu?.({
+                      kind: 'window',
+                      hwnd: win.hwnd,
+                      title: win.title,
+                      proc: win.proc,
+                      exe: win.exe,
+                    });
+                  }}
                   className={`relative w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer p-1.5 ${
                     win.active
                       ? 'bg-cyan-500/20 border-cyan-400/45'
@@ -538,6 +699,23 @@ export default function FloatingTopBar() {
             {tendederoCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-cyan-500 text-black text-[9px] font-black">
                 {tendederoCount}
+              </span>
+            )}
+          </motion.button>
+
+          {/* Bolsa Quick Toggle */}
+          <motion.button
+            whileHover={hoverAnim}
+            animate={getClickAnimate('bolsa')}
+            onMouseEnter={(e) => showLabel(e, `Bolsa (${bolsaCount})`)}
+            onMouseLeave={hideLabel}
+            onClick={(e) => triggerClickAnim('bolsa', e, () => window.electronAPI?.toggleBolsaWindow?.())}
+            className="relative h-10 px-2.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 flex items-center gap-1.5 text-[11px] font-bold text-sky-300 shrink-0 cursor-pointer"
+          >
+            <ShoppingBag size={15} />
+            {bolsaCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-sky-400 text-black text-[9px] font-black">
+                {bolsaCount}
               </span>
             )}
           </motion.button>
@@ -607,13 +785,16 @@ export default function FloatingTopBar() {
                     <motion.button
                       whileHover={hoverAnim}
                       animate={getClickAnimate('m-net')}
-                      onMouseEnter={(e) => showLabel(e, 'Monitor de Red')}
+                      onMouseEnter={(e) => showLabel(e, `Red · ↓ ${formatShortBps(metrics.downBps)} | ↑ ${formatShortBps(metrics.upBps)}`)}
                       onMouseLeave={hideLabel}
                       onClick={(e) => triggerClickAnim('m-net', e, () => window.electronAPI?.openMonitorPopover?.('net'))}
-                      className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1 text-[10px] font-bold text-sky-300 tabular-nums cursor-pointer"
+                      className="h-10 px-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1.5 font-bold tabular-nums cursor-pointer"
                     >
-                      <Wifi size={12} />
-                      <span>↓{formatShortBps(metrics.downBps)}</span>
+                      <Wifi size={12} className="text-sky-300 shrink-0" />
+                      <div className="flex flex-col leading-tight text-[9px] text-left">
+                        <span className="text-sky-300">↓{formatShortBps(metrics.downBps)}</span>
+                        <span className="text-emerald-300">↑{formatShortBps(metrics.upBps)}</span>
+                      </div>
                     </motion.button>
                   )
                 )}
@@ -644,6 +825,64 @@ export default function FloatingTopBar() {
                   >
                     <Activity size={12} />
                     <span>{zabbixState.hasAlert ? `ZBX ${zabbixState.totalProblems}` : 'ZBX'}</span>
+                  </motion.button>
+                )}
+
+                {controlOttState?.enabled !== false && (
+                  <motion.button
+                    whileHover={hoverAnim}
+                    animate={getClickAnimate('m-tv')}
+                    onMouseEnter={(e) =>
+                      showLabel(
+                        e,
+                        controlOttState?.hasAlert
+                          ? `Control_OTT: ${controlOttState.totalProblems} falla(s) activa(s)`
+                          : controlOttState?.lastError
+                          ? `Control_OTT Error: ${controlOttState.lastError}`
+                          : 'Control_OTT (TV): Sin fallas'
+                      )
+                    }
+                    onMouseLeave={hideLabel}
+                    onClick={(e) => triggerClickAnim('m-tv', e, () => window.electronAPI?.openMonitorPopover?.('tv'))}
+                    className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
+                      controlOttState?.hasAlert
+                        ? 'bg-rose-500/30 border-rose-400/80 text-rose-100 animate-pulse'
+                        : controlOttState?.lastError
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                        : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                    }`}
+                  >
+                    <Tv size={12} />
+                    <span>{controlOttState?.hasAlert ? `TV ${controlOttState.totalProblems}` : 'TV'}</span>
+                  </motion.button>
+                )}
+
+                {gmailState?.enabled && gmailState?.configured && (
+                  <motion.button
+                    whileHover={hoverAnim}
+                    animate={getClickAnimate('m-gmail')}
+                    onMouseEnter={(e) =>
+                      showLabel(
+                        e,
+                        gmailState.hasAlert
+                          ? `Gmail (${gmailState.email || 'Cuenta'}): ${gmailState.unreadCount} correo(s) nuevo(s)`
+                          : gmailState.lastError
+                          ? `Gmail Error: ${gmailState.lastError}`
+                          : `Gmail (${gmailState.email || 'Conectado'}): Sin correos nuevos`
+                      )
+                    }
+                    onMouseLeave={hideLabel}
+                    onClick={(e) => triggerClickAnim('m-gmail', e, () => window.electronAPI?.openMonitorPopover?.('gmail'))}
+                    className={`h-10 px-2 rounded-xl border flex items-center gap-1 text-[10px] font-bold tabular-nums cursor-pointer ${
+                      gmailState.hasAlert
+                        ? 'bg-rose-500/30 border-rose-400/80 text-rose-100 animate-pulse'
+                        : gmailState.lastError
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                        : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                    }`}
+                  >
+                    <Mail size={12} />
+                    <span>{gmailState.hasAlert ? `MAIL ${gmailState.unreadCount}` : 'MAIL'}</span>
                   </motion.button>
                 )}
 

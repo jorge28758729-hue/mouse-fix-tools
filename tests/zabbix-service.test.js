@@ -5,6 +5,8 @@ const http = require('node:http');
 const {
   SEVERITY_LABELS,
   normalizeZabbixUrl,
+  parseKeywordFilter,
+  matchesKeywordFilter,
   createZabbixService,
 } = require('../lib/zabbix-service');
 
@@ -285,4 +287,135 @@ test('testConnection succeeds with configOverride without mutating saved state',
   assert.deepEqual(res, { ok: true, totalProblems: 1, error: null });
   assert.equal(svc.getState().configured, false);
   assert.equal(svc.getState().connected, false);
+});
+
+test('dismissProblem hides active problem temporarily until resolved or restored', async (t) => {
+  let activeList = [
+    { eventid: '10', objectid: '100', clock: '1700000100', name: 'CPU high', severity: '4', acknowledged: '0' },
+    { eventid: '11', objectid: '101', clock: '1700000050', name: 'Disk warn', severity: '2', acknowledged: '0' },
+  ];
+  const mock = await startMockZabbixServer((req, body, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (body.method === 'user.login') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: 'tok-d', id: body.id }));
+      return;
+    }
+    if (body.method === 'problem.get') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: activeList, id: body.id }));
+      return;
+    }
+    if (body.method === 'trigger.get') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: [], id: body.id }));
+      return;
+    }
+  });
+  t.after(() => mock.close());
+
+  const svc = createZabbixService();
+  svc.configure({ enabled: true, url: mock.baseUrl, username: 'admin', password: 'pw' });
+  await svc.refresh();
+
+  assert.equal(svc.getState().totalProblems, 2);
+  assert.equal(svc.getState().dismissedCount, 0);
+
+  let s = svc.dismissProblem('10');
+  assert.equal(s.totalProblems, 1);
+  assert.equal(s.criticalCount, 0);
+  assert.equal(s.dismissedCount, 1);
+  assert.equal(s.hasAlert, true);
+  assert.equal(s.problems[0].eventid, '11');
+
+  s = svc.dismissProblem('11');
+  assert.equal(s.totalProblems, 0);
+  assert.equal(s.dismissedCount, 2);
+  assert.equal(s.hasAlert, false);
+
+  s = svc.restoreDismissed();
+  assert.equal(s.totalProblems, 2);
+  assert.equal(s.dismissedCount, 0);
+  assert.equal(s.hasAlert, true);
+
+  // Dismiss '10', resolve it on server, then have it return later -> should re-alert
+  svc.dismissProblem('10');
+  activeList = [activeList[1]];
+  s = await svc.refresh();
+  assert.equal(s.dismissedCount, 0);
+
+  activeList = [
+    { eventid: '10', objectid: '100', clock: '1700000200', name: 'CPU high', severity: '4', acknowledged: '0' },
+    activeList[0],
+  ];
+  s = await svc.refresh();
+  assert.equal(s.totalProblems, 2);
+  assert.equal(s.dismissedCount, 0);
+});
+
+test('parseKeywordFilter and matchesKeywordFilter match host or problem name case-insensitively', () => {
+  assert.deepEqual(parseKeywordFilter(''), []);
+  assert.deepEqual(parseKeywordFilter(' TV , flor , '), ['tv', 'flor']);
+
+  const kws = parseKeywordFilter('TV, FLOR');
+  assert.equal(matchesKeywordFilter({ host: 'Encoder-TV-01', name: 'Down' }, kws), true);
+  assert.equal(matchesKeywordFilter({ host: 'Router-01', name: 'Enlace Flor caido' }, kws), true);
+  assert.equal(matchesKeywordFilter({ host: 'DB-01', name: 'CPU high' }, kws), false);
+  assert.equal(matchesKeywordFilter({ host: 'DB-01', name: 'CPU high' }, []), true);
+});
+
+test('createZabbixService filters problems by keywordFilter and updates immediately on configure', async (t) => {
+  const mock = await startMockZabbixServer((req, body, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (body.method === 'user.login') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: 'tok-kw', id: body.id }));
+      return;
+    }
+    if (body.method === 'problem.get') {
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          result: [
+            { eventid: '1', objectid: '101', clock: '1700000100', name: 'Signal loss', severity: '4', acknowledged: '0' },
+            { eventid: '2', objectid: '102', clock: '1700000101', name: 'FLOR link down', severity: '3', acknowledged: '0' },
+            { eventid: '3', objectid: '103', clock: '1700000102', name: 'Disk full', severity: '2', acknowledged: '0' },
+          ],
+          id: body.id,
+        })
+      );
+      return;
+    }
+    if (body.method === 'trigger.get') {
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          result: [
+            { triggerid: '101', hosts: [{ host: 'TV-Headend', name: 'TV-Headend' }] },
+            { triggerid: '102', hosts: [{ host: 'Core-SW', name: 'Core-SW' }] },
+            { triggerid: '103', hosts: [{ host: 'Backup-Srv', name: 'Backup-Srv' }] },
+          ],
+          id: body.id,
+        })
+      );
+      return;
+    }
+  });
+  t.after(() => mock.close());
+
+  const svc = createZabbixService();
+  svc.configure({
+    enabled: true,
+    url: mock.baseUrl,
+    username: 'admin',
+    password: 'pw',
+    keywordFilter: 'TV, FLOR',
+  });
+
+  let state = await svc.refresh();
+  assert.equal(state.totalProblems, 2);
+  assert.deepEqual(state.problems.map((p) => p.eventid), ['1', '2']);
+
+  state = svc.configure({ keywordFilter: 'TV' });
+  assert.equal(state.totalProblems, 1);
+  assert.deepEqual(state.problems.map((p) => p.eventid), ['1']);
+
+  state = svc.configure({ keywordFilter: '' });
+  assert.equal(state.totalProblems, 3);
 });

@@ -41,6 +41,21 @@ test('getLanIp returns an IPv4 address string', () => {
   assert.match(ip, /^\d{1,3}(\.\d{1,3}){3}$/);
 });
 
+test('getLanIp prefers physical Wi-Fi/LAN RFC1918 over TAP/VPN and VirtualBox adapters', () => {
+  const ip = getLanIp({
+    'Conexión de área local': [
+      { address: '172.33.0.13', family: 'IPv4', mac: '00:ff:f8:67:90:39', internal: false },
+    ],
+    'Ethernet 2': [
+      { address: '192.168.56.1', family: 'IPv4', mac: '0a:00:27:00:00:0f', internal: false },
+    ],
+    'Wi-Fi': [
+      { address: '192.168.88.248', family: 'IPv4', mac: 'ac:f2:3c:c7:a4:33', internal: false },
+    ],
+  });
+  assert.equal(ip, '192.168.88.248');
+});
+
 test('server lifecycle: start, getStatus, and stop', async () => {
   const server = createRemoteServer({ port: 0, host: '127.0.0.1', pin: '0420' });
   const initialStatus = server.getStatus();

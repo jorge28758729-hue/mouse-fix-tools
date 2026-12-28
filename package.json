@@ -13,20 +13,25 @@
     "build:native": "swiftc -O -import-objc-header native/nova-bar-bridge.h -F \"$(xcrun --show-sdk-path)/System/Library/PrivateFrameworks\" -framework AppKit -framework Foundation -framework CoreGraphics -framework IOKit -framework DFRFoundation native/nova-bar.swift -o native/nova-bar && swiftc -O -framework AppKit -framework AVFoundation -framework CoreGraphics -framework IOKit -framework Foundation native/nova-wallpaper.swift -o native/nova-wallpaper && swiftc -O -F \"$(xcrun --show-sdk-path)/System/Library/PrivateFrameworks\" -framework MultitouchSupport -framework AppKit -framework CoreGraphics -framework Foundation native/nova-handler.swift -o native/nova-handler && swiftc -O -import-objc-header native/nova-display-bridge.h -framework AppKit -framework CoreGraphics -framework Foundation -framework ScreenCaptureKit native/nova-display.swift -o native/nova-display",
     "build": "./node_modules/.bin/vite build",
     "dist": "npm run build:native && npm run build && electron-builder --mac",
+    "dist:mac": "npm run build:native && npm run build && electron-builder --mac",
     "lint": "./node_modules/.bin/eslint .",
     "preview": "./node_modules/.bin/vite preview"
   },
   "build": {
     "appId": "com.nova.mousefix",
     "productName": "MOUSE FIX",
+    "npmRebuild": false,
     "directories": {
-      "output": "/Users/jorge/Downloads/MOUSE_FIX_BUILDS"
+      "output": "release"
     },
     "files": [
       "dist/**/*",
       "lib/**/*",
       "main.js",
       "preload.js",
+      "bolsa.html",
+      "bolsa-notify.html",
+      "preview.html",
       "tooltip.html",
       "icon.icns",
       "public/**/*"
@@ -68,6 +73,7 @@
     "lucide-react": "^1.7.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
+    "ssh2-sftp-client": "^13.0.1",
     "tailwind-merge": "^3.5.0"
   },
   "devDependencies": {

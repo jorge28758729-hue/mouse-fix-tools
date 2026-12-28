@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   getAppStatus: () => ipcRenderer.invoke('get-app-status'),
@@ -60,12 +60,67 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openStartMenu: () => ipcRenderer.send('floating-bar-open-start'),
   launchFavoriteApp: (appPath) => ipcRenderer.send('floating-bar-launch-app', appPath),
   focusOpenWindow: (hwnd) => ipcRenderer.send('floating-bar-focus-window', hwnd),
+  openBarContextMenu: (payload) => ipcRenderer.send('floating-bar-context-menu', payload),
   toggleTendederoWindow: () => ipcRenderer.send('floating-bar-toggle-tendedero'),
+  toggleBolsaWindow: () => ipcRenderer.send('floating-bar-toggle-bolsa'),
+  getPathForFile: (file) => (webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : file?.path || ''),
+  bolsaGetState: () => ipcRenderer.invoke('bolsa-get-state'),
+  bolsaAddFiles: (paths) => ipcRenderer.invoke('bolsa-add-files', paths),
+  bolsaPickFiles: () => ipcRenderer.invoke('bolsa-pick-files'),
+  bolsaAddTendederoItem: (captureId) => ipcRenderer.invoke('bolsa-add-tendedero-item', captureId),
+  bolsaDropTendedero: (captureId) => ipcRenderer.invoke('bolsa-drop-tendedero', captureId),
+  setDraggedTendederoId: (captureId) => ipcRenderer.send('tendedero-set-drag-id', captureId),
+  bolsaRemoveItem: (id) => ipcRenderer.invoke('bolsa-remove-item', id),
+  bolsaClear: () => ipcRenderer.invoke('bolsa-clear'),
+  bolsaGetConfig: () => ipcRenderer.invoke('bolsa-get-config'),
+  bolsaSaveConfig: (cfg) => ipcRenderer.invoke('bolsa-save-config', cfg),
+  bolsaTestCloud: (cfg) => ipcRenderer.invoke('bolsa-test-cloud', cfg),
+  bolsaSendCloud: () => ipcRenderer.invoke('bolsa-send-cloud'),
+  bolsaCancelCloud: () => ipcRenderer.invoke('bolsa-cancel-cloud'),
+  bolsaDownloadCode: (code) => ipcRenderer.invoke('bolsa-download-code', code),
+  bolsaRefreshPeers: () => ipcRenderer.invoke('bolsa-refresh-peers'),
+  bolsaSendLan: (peerId) => ipcRenderer.invoke('bolsa-send-lan', peerId),
+  bolsaRespondOffer: (payload) => ipcRenderer.send('bolsa-offer-respond', payload),
+  bolsaOpenDownloads: () => ipcRenderer.send('bolsa-open-downloads'),
+  bolsaHide: () => ipcRenderer.send('bolsa-hide'),
+  onBolsaUpdated: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('bolsa-updated', subscription);
+    return () => ipcRenderer.removeListener('bolsa-updated', subscription);
+  },
+  onBolsaPeersUpdated: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('bolsa-peers-updated', subscription);
+    return () => ipcRenderer.removeListener('bolsa-peers-updated', subscription);
+  },
+  onBolsaProgress: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('bolsa-progress', subscription);
+    return () => ipcRenderer.removeListener('bolsa-progress', subscription);
+  },
+  onBolsaIncomingOffer: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('bolsa-incoming-offer', subscription);
+    return () => ipcRenderer.removeListener('bolsa-incoming-offer', subscription);
+  },
+  onBolsaDeliveryDone: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('bolsa-delivery-done', subscription);
+    return () => ipcRenderer.removeListener('bolsa-delivery-done', subscription);
+  },
   openMonitorPopover: (tab) => ipcRenderer.send('floating-bar-open-popover', tab),
   openMainWindow: () => ipcRenderer.send('floating-bar-open-main'),
   showBarTooltip: (payload) => ipcRenderer.send('bar-show-tooltip', payload),
   hideBarTooltip: () => ipcRenderer.send('bar-hide-tooltip'),
+  showWindowPreview: (payload) => ipcRenderer.send('bar-show-window-preview', payload),
+  hideWindowPreview: () => ipcRenderer.send('bar-hide-window-preview'),
+  onPreviewData: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('preview-data', subscription);
+    return () => ipcRenderer.removeListener('preview-data', subscription);
+  },
   trimChromeRam: () => ipcRenderer.invoke('trim-chrome-ram'),
+  trimProcessRam: (payload) => ipcRenderer.invoke('trim-process-ram', payload),
   onFloatingBarConfig: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('floating-bar-config', subscription);
@@ -121,10 +176,43 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveZabbixConfig: (cfg) => ipcRenderer.invoke('zabbix-save-config', cfg),
   testZabbixConnection: (cfg) => ipcRenderer.invoke('zabbix-test-connection', cfg),
   refreshZabbix: () => ipcRenderer.invoke('zabbix-refresh'),
+  dismissZabbixProblem: (eventid) => ipcRenderer.invoke('zabbix-dismiss', eventid),
+  restoreZabbixProblems: () => ipcRenderer.invoke('zabbix-restore'),
   onZabbixUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('zabbix-update', subscription);
     return () => ipcRenderer.removeListener('zabbix-update', subscription);
+  },
+  getControlOttState: () => ipcRenderer.invoke('control-ott-get-state'),
+  getControlOttConfig: () => ipcRenderer.invoke('control-ott-get-config'),
+  saveControlOttConfig: (cfg) => ipcRenderer.invoke('control-ott-save-config', cfg),
+  testControlOttConnection: (cfg) => ipcRenderer.invoke('control-ott-test-connection', cfg),
+  refreshControlOtt: () => ipcRenderer.invoke('control-ott-refresh'),
+  dismissControlOttProblem: (incidentKey) => ipcRenderer.invoke('control-ott-dismiss', incidentKey),
+  restoreControlOttProblems: () => ipcRenderer.invoke('control-ott-restore'),
+  onControlOttUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('control-ott-update', subscription);
+    return () => ipcRenderer.removeListener('control-ott-update', subscription);
+  },
+  openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
+  getWifiStatus: () => ipcRenderer.invoke('wifi-get-status'),
+  scanWifiNetworks: () => ipcRenderer.invoke('wifi-scan'),
+  connectWifi: (payload) => ipcRenderer.invoke('wifi-connect', payload),
+  disconnectWifi: () => ipcRenderer.invoke('wifi-disconnect'),
+  openWindowsWifiSettings: () => ipcRenderer.invoke('wifi-open-settings'),
+  getGmailState: () => ipcRenderer.invoke('gmail-get-state'),
+  getGmailConfig: () => ipcRenderer.invoke('gmail-get-config'),
+  saveGmailConfig: (cfg) => ipcRenderer.invoke('gmail-save-config', cfg),
+  testGmailConnection: (creds) => ipcRenderer.invoke('gmail-test-connection', creds),
+  disconnectGmail: () => ipcRenderer.invoke('gmail-disconnect'),
+  refreshGmail: () => ipcRenderer.invoke('gmail-refresh'),
+  dismissGmailMessage: (id) => ipcRenderer.invoke('gmail-dismiss', id),
+  restoreGmailMessages: () => ipcRenderer.invoke('gmail-restore'),
+  onGmailUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('gmail-update', subscription);
+    return () => ipcRenderer.removeListener('gmail-update', subscription);
   },
   onCountdownUpdate: (callback) => {
     const subscription = (event, value) => callback(value);

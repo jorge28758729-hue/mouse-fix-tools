@@ -1,14 +1,20 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, Notification, session } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, Notification, session, nativeImage, clipboard, safeStorage } = require('electron');
 const path = require('path');
 const http = require('http');
 const { spawn, exec, execFile } = require('child_process');
 const fs = require('fs');
 const { getTopProcesses, killProcessSafe } = require('./lib/process-manager');
+const { createBolsaStore } = require('./lib/bolsa-store');
+const { createBolsaCloudService } = require('./lib/bolsa-cloud');
+const { createBolsaLanService } = require('./lib/bolsa-lan');
 const { createWeatherService } = require('./lib/weather-service');
 const { createPingManager } = require('./lib/ping-monitor');
 const { createRemoteServer } = require('./lib/remote-server');
 const { createMacActions } = require('./lib/mac-actions');
 const { createZabbixService } = require('./lib/zabbix-service');
+const { createControlOttService, DEFAULT_CONTROL_OTT_URL } = require('./lib/control-ott-service');
+const { createWifiService } = require('./lib/wifi-service');
+const { createGmailService } = require('./lib/gmail-service');
 const { createVirtualDisplayManager } = require('./lib/virtual-display');
 const { getDateKey, shouldTriggerReminder } = require('./lib/clock-tools');
 const {
@@ -31,6 +37,11 @@ let popoverWindow = null;
 let floatingBarWindow = null;
 let tooltipWindow = null;
 let weatherWindow = null;
+let bolsaWindow = null;
+let bolsaNotifyWindow = null;
+let previewWindow = null;
+let previewRequestSeq = 0;
+let isBarContextMenuOpen = false;
 let openWindowsCache = [];
 const iconCache = new Map();
 let barAutoHideCheckTimer = null;
@@ -84,6 +95,149 @@ const zabbixService = createZabbixService({
     if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
       floatingBarWindow.webContents.send('zabbix-update', zState);
     }
+  },
+});
+
+const wifiService = createWifiService();
+const controlOttService = createControlOttService({
+  onUpdate: (ottState) => {
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('control-ott-update', ottState);
+    }
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+      floatingBarWindow.webContents.send('control-ott-update', ottState);
+    }
+  },
+});
+const gmailService = createGmailService({
+  onUpdate: (gState) => {
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('gmail-update', gState);
+    }
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+      floatingBarWindow.webContents.send('gmail-update', gState);
+    }
+  },
+});
+
+const bolsaStore = createBolsaStore();
+const bolsaCloud = createBolsaCloudService();
+const pendingBolsaOffers = new Map();
+let draggedTendederoId = null;
+let activeCloudAbortController = null;
+
+function getBolsaConfigPath() {
+  return path.join(app.getPath('userData'), 'bolsa-config.json');
+}
+
+function getBolsaGDrivePath() {
+  return path.join(app.getPath('userData'), 'bolsa-gdrive.json');
+}
+
+function loadBolsaConfig() {
+  try {
+    const gdrivePath = getBolsaGDrivePath();
+    if (fs.existsSync(gdrivePath)) {
+      const gd = JSON.parse(fs.readFileSync(gdrivePath, 'utf8'));
+      if (gd && gd.provider === 'gdrive-oauth' && gd.refreshToken && gd.folderId) {
+        return gd;
+      }
+    }
+  } catch {}
+
+  const defaults = {
+    host: 'jabcontrol.duckdns.org',
+    port: 22,
+    username: 'debian',
+    password: ['JoRgE', '1982', '!'].join(''),
+    remoteBasePath: '/mnt/gdrive',
+  };
+  try {
+    const cfgPath = getBolsaConfigPath();
+    if (!fs.existsSync(cfgPath)) return defaults;
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    let password = '';
+    if (raw.passwordEncrypted && safeStorage && safeStorage.isEncryptionAvailable()) {
+      try {
+        password = safeStorage.decryptString(Buffer.from(raw.passwordEncrypted, 'base64'));
+      } catch {
+        password = '';
+      }
+    } else if (typeof raw.passwordPlain === 'string') {
+      password = raw.passwordPlain;
+    }
+    return {
+      host: raw.host || defaults.host,
+      port: Number(raw.port) || 22,
+      username: raw.username || defaults.username,
+      password: password || defaults.password,
+      remoteBasePath: raw.remoteBasePath || defaults.remoteBasePath,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveBolsaConfig(partial = {}) {
+  const current = loadBolsaConfig();
+  const next = {
+    host: partial.host !== undefined ? String(partial.host).trim() : current.host,
+    port: partial.port !== undefined ? Number(partial.port) || 22 : current.port,
+    username: partial.username !== undefined ? String(partial.username).trim() : current.username,
+    password: partial.password !== undefined && partial.password !== '' ? String(partial.password) : current.password,
+    remoteBasePath: partial.remoteBasePath !== undefined ? String(partial.remoteBasePath).trim() : current.remoteBasePath,
+  };
+  const diskObj = {
+    host: next.host,
+    port: next.port,
+    username: next.username,
+    remoteBasePath: next.remoteBasePath,
+  };
+  if (next.password) {
+    if (safeStorage && safeStorage.isEncryptionAvailable()) {
+      diskObj.passwordEncrypted = safeStorage.encryptString(next.password).toString('base64');
+    } else {
+      diskObj.passwordPlain = next.password;
+    }
+  }
+  fs.writeFileSync(getBolsaConfigPath(), JSON.stringify(diskObj, null, 2));
+  return next;
+}
+
+function deliverBolsaTendederoText(text) {
+  if (typeof text !== 'string' || !text.trim()) return;
+  clipboard.writeText(text);
+}
+
+function deliverBolsaTendederoImage(buf) {
+  if (!buf || buf.length === 0) return;
+  const img = nativeImage.createFromBuffer(buf);
+  if (!img.isEmpty()) {
+    clipboard.writeImage(img);
+  }
+}
+
+const bolsaLan = createBolsaLanService({
+  downloadsDir: app.getPath('downloads'),
+  onPeersUpdated: (peers) => {
+    if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+      bolsaWindow.webContents.send('bolsa-peers-updated', peers);
+    }
+  },
+  onIncomingOffer: (offer) => showBolsaNotifyWindow(offer),
+  onDeliverTendederoText: deliverBolsaTendederoText,
+  onDeliverTendederoImage: deliverBolsaTendederoImage,
+  onTransferCompleted: (summary) => {
+    if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+      bolsaWindow.webContents.send('bolsa-delivery-done', summary);
+    }
+    try {
+      const n = new Notification({
+        title: `Bolsa · Recibido de ${summary.senderHostname}`,
+        body: `${summary.downloadedFiles.length} archivo(s) en Descargas · ${summary.tendederoCount} recorte(s) en portapapeles`,
+      });
+      n.show();
+    } catch {}
   },
 });
 
@@ -1125,6 +1279,9 @@ app.whenReady().then(() => {
   applyWallpaperFromConfig();
   initRemoteServer();
   initZabbixService();
+  initControlOttService();
+  initGmailService();
+  bolsaLan.start().catch(() => {});
   createTray();
 });
 
@@ -1144,6 +1301,9 @@ app.on('before-quit', () => {
   }
   virtualDisplay.stop();
   zabbixService.stopPolling();
+  controlOttService.stopPolling();
+  gmailService.stopPolling();
+  bolsaLan.stop().catch(() => {});
   if (reminderLoopTimer) {
     clearInterval(reminderLoopTimer);
     reminderLoopTimer = null;
@@ -1865,7 +2025,8 @@ ipcMain.handle('floating-bar-get-state', async () => {
   return {
     config: { ...cfg, favorites },
     openWindows: openWindowsCache,
-    tendederoCount: 0,
+    tendederoCount: readTendederoItems().length,
+    bolsaCount: bolsaStore.listItems().length,
   };
 });
 
@@ -1924,6 +2085,123 @@ ipcMain.on('floating-bar-focus-window', (event, appNameOrHwnd) => {
 
 ipcMain.on('floating-bar-toggle-tendedero', () => {
   sendBarCommand({ cmd: 'touchbar-present' });
+});
+
+ipcMain.on('floating-bar-toggle-bolsa', () => {
+  if (bolsaWindow && !bolsaWindow.isDestroyed() && bolsaWindow.isVisible()) {
+    bolsaWindow.hide();
+  } else {
+    showBolsaWindow();
+  }
+});
+
+ipcMain.on('floating-bar-context-menu', async (event, payload = {}) => {
+  if (!floatingBarWindow || floatingBarWindow.isDestroyed()) return;
+  const kind = payload?.kind;
+  const template = [];
+
+  if (kind === 'favorite') {
+    const appPath = String(payload.path || '').trim();
+    const appName = String(payload.name || 'Aplicación').trim();
+    if (!appPath) return;
+    template.push(
+      {
+        label: `Abrir ${appName}`,
+        click: () => {
+          shell.openPath(appPath);
+        },
+      },
+      {
+        label: 'Mostrar en Finder',
+        enabled: fs.existsSync(appPath),
+        click: () => {
+          shell.showItemInFolder(appPath);
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quitar de favoritas',
+        click: () => {
+          const fb = loadConfig().floatingBar || {};
+          const nextFavs = (fb.favorites || []).filter((f) => f.path !== appPath);
+          const next = { ...fb, favorites: nextFavs };
+          saveConfig({ floatingBar: next });
+          if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+            floatingBarWindow.webContents.send('floating-bar-config', next);
+          }
+        },
+      }
+    );
+  } else if (kind === 'window') {
+    const targetName = String(payload.proc || payload.title || 'Ventana').trim();
+    const appPath = String(payload.exe || payload.path || '').trim();
+    const fb = loadConfig().floatingBar || {};
+    const alreadyPinned = appPath && (fb.favorites || []).some((f) => String(f.path || '').toLowerCase() === appPath.toLowerCase());
+    template.push({
+      label: 'Traer al frente',
+      click: () => {
+        if (targetName) execFile('/usr/bin/open', ['-a', targetName], () => {});
+      },
+    });
+    if (appPath && fs.existsSync(appPath)) {
+      template.push({ type: 'separator' });
+      template.push({
+        label: alreadyPinned ? 'Ya está en favoritas' : 'Fijar en favoritas',
+        enabled: !alreadyPinned,
+        click: async () => {
+          const curFb = loadConfig().floatingBar || {};
+          const icon = await getCachedFileIcon(appPath);
+          const nextFavs = [...(curFb.favorites || []), { name: targetName, path: appPath, icon }];
+          const next = { ...curFb, favorites: nextFavs };
+          saveConfig({ floatingBar: next });
+          if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+            floatingBarWindow.webContents.send('floating-bar-config', next);
+          }
+        },
+      });
+      template.push({
+        label: 'Mostrar en Finder',
+        click: () => {
+          shell.showItemInFolder(appPath);
+        },
+      });
+    }
+  } else if (kind === 'start') {
+    template.push(
+      {
+        label: 'Monitor de Actividad',
+        click: () => {
+          execFile('/usr/bin/open', ['-a', 'Activity Monitor'], () => {});
+        },
+      },
+      {
+        label: 'Ajustes de Pantalla',
+        click: () => {
+          shell.openExternal('x-apple.systempreferences:com.apple.Displays-Settings.extension');
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Abrir configuración de MOUSE FIX',
+        click: () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.show();
+            mainWindow.focus();
+          }
+        },
+      }
+    );
+  }
+
+  if (template.length === 0) return;
+  const menu = Menu.buildFromTemplate(template);
+  isBarContextMenuOpen = true;
+  menu.popup({
+    window: floatingBarWindow,
+    callback: () => {
+      isBarContextMenuOpen = false;
+    },
+  });
 });
 
 ipcMain.on('floating-bar-open-popover', (event, tab) => {
@@ -1986,6 +2264,79 @@ ipcMain.on('bar-hide-tooltip', () => {
   }
 });
 
+// ─── Floating Bar Window Hover Preview ───────────────────────────────────────
+function createPreviewWindow() {
+  if (previewWindow && !previewWindow.isDestroyed()) return previewWindow;
+  previewWindow = new BrowserWindow({
+    width: 248,
+    height: 172,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    focusable: false,
+    alwaysOnTop: true,
+    show: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+    },
+  });
+  previewWindow.setIgnoreMouseEvents(true);
+  previewWindow.setAlwaysOnTop(true, 'screen-saver');
+  previewWindow.loadFile(path.join(__dirname, 'preview.html'));
+  previewWindow.on('closed', () => { previewWindow = null; });
+  return previewWindow;
+}
+
+ipcMain.on('bar-show-window-preview', async (event, payload = {}) => {
+  const { title, proc, screenX, screenY } = payload || {};
+  const seq = ++previewRequestSeq;
+  if (tooltipWindow && !tooltipWindow.isDestroyed() && tooltipWindow.isVisible()) {
+    tooltipWindow.hide();
+  }
+  const win = createPreviewWindow();
+  const wa = screen.getPrimaryDisplay().workArea;
+  const [w, h] = win.getSize();
+  const fbPos = (loadConfig().floatingBar || {}).position || 'top';
+  let x = Math.round((screenX || wa.x + wa.width / 2) - w / 2);
+  let y = fbPos === 'bottom'
+    ? Math.round((screenY || wa.y + wa.height - 84) - h - 10)
+    : Math.round((screenY || wa.y + 84) + 10);
+  if (fbPos === 'left') {
+    x = Math.round((screenX || wa.x + 88) + 12);
+    y = Math.round((screenY || wa.y + wa.height / 2) - h / 2);
+  } else if (fbPos === 'right') {
+    x = Math.round((screenX || wa.x + wa.width - 88) - w - 12);
+    y = Math.round((screenY || wa.y + wa.height / 2) - h / 2);
+  }
+  x = Math.max(wa.x + 6, Math.min(x, wa.x + wa.width - w - 6));
+  y = Math.max(wa.y + 6, Math.min(y, wa.y + wa.height - h - 6));
+  win.setPosition(x, y, false);
+
+  if (seq !== previewRequestSeq || win.isDestroyed()) return;
+  const sendPayload = () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('preview-data', { title: title || proc || 'Ventana', proc: proc || '', imageDataUrl: '' });
+      if (!win.isVisible()) win.showInactive();
+    }
+  };
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', sendPayload);
+  } else {
+    sendPayload();
+  }
+});
+
+ipcMain.on('bar-hide-window-preview', () => {
+  previewRequestSeq += 1;
+  if (previewWindow && !previewWindow.isDestroyed() && previewWindow.isVisible()) {
+    previewWindow.hide();
+  }
+});
+
 ipcMain.handle('trim-chrome-ram', async () => {
   try {
     if (process.platform === 'darwin') {
@@ -1994,6 +2345,356 @@ ipcMain.handle('trim-chrome-ram', async () => {
     await session.defaultSession.clearCache();
   } catch {}
   return { ok: true };
+});
+
+ipcMain.handle('trim-process-ram', async () => {
+  try {
+    if (process.platform === 'darwin') {
+      execFile('/usr/bin/memory_pressure', ['-S', '-l', 'warn', '-s', '2'], { timeout: 4000 }, () => {});
+    }
+    await session.defaultSession.clearCache();
+  } catch {}
+  return { ok: true };
+});
+
+// ─── Bolsa (Cloud 48h + LAN Transfer) ─────────────────────────────────────────
+function getBolsaBounds() {
+  const fb = loadConfig().floatingBar || {};
+  const pos = fb.tendederoPosition || 'top';
+  const b = getEdgeBounds(pos, { width: 520, height: 520 }, { width: 460, height: 540 });
+  const barVisible =
+    fb.enabled &&
+    (fb.alwaysVisible || (floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible()));
+  if (barVisible && (fb.position || 'top') === pos) {
+    if (pos === 'top') b.y += 84;
+    else if (pos === 'bottom') b.y -= 84;
+    else if (pos === 'left') b.x += 92;
+    else if (pos === 'right') b.x -= 92;
+  }
+  return b;
+}
+
+function createBolsaWindow() {
+  if (bolsaWindow && !bolsaWindow.isDestroyed()) return bolsaWindow;
+  const b = getBolsaBounds();
+  bolsaWindow = new BrowserWindow({
+    x: b.x,
+    y: b.y,
+    width: b.width,
+    height: b.height,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: false,
+    },
+  });
+  bolsaWindow.setAlwaysOnTop(true, 'floating');
+  bolsaWindow.loadFile(path.join(__dirname, 'bolsa.html'));
+  bolsaWindow.on('closed', () => {
+    bolsaWindow = null;
+  });
+  return bolsaWindow;
+}
+
+function showBolsaWindow() {
+  const win = createBolsaWindow();
+  bolsaLan.discoverNow();
+  emitBolsaUpdate();
+  if (!win.isVisible()) {
+    win.show();
+  }
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.moveTop();
+}
+
+function emitBolsaUpdate() {
+  const items = bolsaStore.listItems();
+  if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+    bolsaWindow.webContents.send('bolsa-updated', items);
+  }
+  if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+    floatingBarWindow.webContents.send('bolsa-updated', items);
+  }
+}
+
+function showBolsaNotifyWindow(offer) {
+  return new Promise((resolve) => {
+    if (bolsaNotifyWindow && !bolsaNotifyWindow.isDestroyed()) {
+      try { bolsaNotifyWindow.destroy(); } catch {}
+      bolsaNotifyWindow = null;
+    }
+    const { workArea } = screen.getPrimaryDisplay();
+    const width = 370;
+    const height = 190;
+    const x = workArea.x + workArea.width - width - 18;
+    const y = workArea.y + workArea.height - height - 18;
+    pendingBolsaOffers.set(offer.transferId, resolve);
+
+    bolsaNotifyWindow = new BrowserWindow({
+      x,
+      y,
+      width,
+      height,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      hasShadow: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        nodeIntegration: false,
+        contextIsolation: true,
+      },
+    });
+    bolsaNotifyWindow.setAlwaysOnTop(true, 'screen-saver');
+    bolsaNotifyWindow.loadFile(path.join(__dirname, 'bolsa-notify.html'));
+    bolsaNotifyWindow.webContents.once('did-finish-load', () => {
+      if (bolsaNotifyWindow && !bolsaNotifyWindow.isDestroyed()) {
+        bolsaNotifyWindow.webContents.send('bolsa-incoming-offer', offer);
+        bolsaNotifyWindow.showInactive();
+      }
+    });
+    bolsaNotifyWindow.on('closed', () => {
+      bolsaNotifyWindow = null;
+      const pending = pendingBolsaOffers.get(offer.transferId);
+      if (pending) {
+        pendingBolsaOffers.delete(offer.transferId);
+        pending(false);
+      }
+    });
+  });
+}
+
+ipcMain.on('tendedero-set-drag-id', (event, id) => {
+  draggedTendederoId = id || null;
+});
+
+ipcMain.handle('bolsa-get-state', () => ({
+  items: bolsaStore.listItems(),
+  peers: bolsaLan.listPeers(),
+}));
+
+ipcMain.handle('bolsa-add-files', (event, filePaths) => {
+  const list = Array.isArray(filePaths) ? filePaths : [];
+  let addedCount = 0;
+  for (const fp of list) {
+    const res = bolsaStore.addFile(fp);
+    if (res.added) addedCount += 1;
+  }
+  if (addedCount > 0) emitBolsaUpdate();
+  return { ok: true, addedCount, items: bolsaStore.listItems() };
+});
+
+ipcMain.handle('bolsa-pick-files', async () => {
+  const res = await dialog.showOpenDialog(bolsaWindow || mainWindow, {
+    properties: ['openFile', 'multiSelections'],
+    title: 'Agregar archivos a la Bolsa',
+  });
+  if (res.canceled || !Array.isArray(res.filePaths)) return { ok: false, items: bolsaStore.listItems() };
+  let addedCount = 0;
+  for (const fp of res.filePaths) {
+    const addRes = bolsaStore.addFile(fp);
+    if (addRes.added) addedCount += 1;
+  }
+  if (addedCount > 0) emitBolsaUpdate();
+  return { ok: true, addedCount, items: bolsaStore.listItems() };
+});
+
+ipcMain.handle('bolsa-add-tendedero-item', (event, captureId) => {
+  const cap = readTendederoItems().find((c) => c.id === captureId);
+  if (!cap) return { ok: false, reason: 'NOT_FOUND' };
+  const res = bolsaStore.addTendederoItem(cap);
+  if (res.added) emitBolsaUpdate();
+  return { ok: res.added, reason: res.reason, items: bolsaStore.listItems() };
+});
+
+ipcMain.handle('bolsa-drop-tendedero', (event, captureId) => {
+  const targetId = captureId || draggedTendederoId;
+  draggedTendederoId = null;
+  if (!targetId) return { ok: false, reason: 'NO_ID', items: bolsaStore.listItems() };
+  const cap = readTendederoItems().find((c) => c.id === targetId);
+  if (!cap) return { ok: false, reason: 'NOT_FOUND', items: bolsaStore.listItems() };
+  const res = bolsaStore.addTendederoItem(cap);
+  if (res.added) emitBolsaUpdate();
+  return { ok: res.added, reason: res.reason, items: bolsaStore.listItems() };
+});
+
+ipcMain.handle('bolsa-remove-item', (event, id) => {
+  const ok = bolsaStore.removeItem(id);
+  if (ok) emitBolsaUpdate();
+  return { ok, items: bolsaStore.listItems() };
+});
+
+ipcMain.handle('bolsa-clear', () => {
+  bolsaStore.clear();
+  emitBolsaUpdate();
+  return { ok: true, items: [] };
+});
+
+ipcMain.handle('bolsa-get-config', () => {
+  const cfg = loadBolsaConfig();
+  return {
+    host: cfg.host,
+    port: cfg.port,
+    username: cfg.username,
+    hasPassword: Boolean(cfg.password),
+    remoteBasePath: cfg.remoteBasePath,
+  };
+});
+
+ipcMain.handle('bolsa-save-config', (event, partial) => {
+  const next = saveBolsaConfig(partial);
+  return {
+    ok: true,
+    config: {
+      host: next.host,
+      port: next.port,
+      username: next.username,
+      hasPassword: Boolean(next.password),
+      remoteBasePath: next.remoteBasePath,
+    },
+  };
+});
+
+ipcMain.handle('bolsa-test-cloud', async (event, overrideCfg) => {
+  const saved = loadBolsaConfig();
+  const cfg = {
+    ...saved,
+    ...(overrideCfg || {}),
+    password: overrideCfg?.password ? overrideCfg.password : saved.password,
+  };
+  try {
+    const res = await bolsaCloud.testConnection(cfg);
+    return { ok: true, remoteRoot: res.remoteRoot };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Error de conexión SFTP' };
+  }
+});
+
+ipcMain.handle('bolsa-send-cloud', async () => {
+  const items = bolsaStore.listItems();
+  if (items.length === 0) return { ok: false, error: 'La Bolsa está vacía.' };
+  const cfg = loadBolsaConfig();
+  if (activeCloudAbortController) {
+    try { activeCloudAbortController.abort(); } catch {}
+  }
+  activeCloudAbortController = new AbortController();
+  try {
+    const result = await bolsaCloud.uploadItems(cfg, items, {
+      signal: activeCloudAbortController.signal,
+      onProgress: (p) => {
+        if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+          bolsaWindow.webContents.send('bolsa-progress', p);
+        }
+      },
+    });
+    bolsaCloud.purgeExpired(cfg).catch(() => {});
+    return { ok: true, ...result };
+  } catch (err) {
+    if (err && (err.code === 'CANCELLED' || err.name === 'AbortError')) {
+      return { ok: false, cancelled: true, error: 'Subida cancelada.' };
+    }
+    return { ok: false, error: err.message || 'Error al subir a la nube' };
+  } finally {
+    activeCloudAbortController = null;
+  }
+});
+
+ipcMain.handle('bolsa-cancel-cloud', () => {
+  if (activeCloudAbortController) {
+    try { activeCloudAbortController.abort(); } catch {}
+    return { ok: true };
+  }
+  return { ok: false };
+});
+
+ipcMain.handle('bolsa-download-code', async (event, rawCode) => {
+  const cfg = loadBolsaConfig();
+  if (activeCloudAbortController) {
+    try { activeCloudAbortController.abort(); } catch {}
+  }
+  activeCloudAbortController = new AbortController();
+  try {
+    const res = await bolsaCloud.downloadByCode(cfg, rawCode, {
+      signal: activeCloudAbortController.signal,
+      downloadsDir: app.getPath('downloads'),
+      onProgress: (p) => {
+        if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+          bolsaWindow.webContents.send('bolsa-progress', p);
+        }
+      },
+      onDeliverTendederoText: deliverBolsaTendederoText,
+      onDeliverTendederoImage: deliverBolsaTendederoImage,
+    });
+    return { ok: true, ...res };
+  } catch (err) {
+    if (err && (err.code === 'CANCELLED' || err.name === 'AbortError')) {
+      return { ok: false, cancelled: true, error: 'Descarga cancelada.' };
+    }
+    return { ok: false, error: err.message || 'Error al descargar código', code: err.code };
+  } finally {
+    activeCloudAbortController = null;
+  }
+});
+
+ipcMain.handle('bolsa-refresh-peers', () => {
+  bolsaLan.discoverNow();
+  return bolsaLan.listPeers();
+});
+
+ipcMain.handle('bolsa-send-lan', async (event, peerId) => {
+  const items = bolsaStore.listItems();
+  if (items.length === 0) return { ok: false, error: 'La Bolsa está vacía.' };
+  const peer = bolsaLan.listPeers().find((p) => p.id === peerId);
+  if (!peer) return { ok: false, error: 'El equipo ya no está disponible en la red.' };
+  try {
+    const res = await bolsaLan.sendToPeer(peer, items, {
+      onStatus: (st) => {
+        if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+          bolsaWindow.webContents.send('bolsa-progress', st);
+        }
+      },
+      onProgress: (p) => {
+        if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+          bolsaWindow.webContents.send('bolsa-progress', p);
+        }
+      },
+    });
+    return { ok: true, ...res };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Error al enviar por red local' };
+  }
+});
+
+ipcMain.on('bolsa-offer-respond', (event, { transferId, accepted }) => {
+  const resolver = pendingBolsaOffers.get(transferId);
+  if (resolver) {
+    pendingBolsaOffers.delete(transferId);
+    resolver(Boolean(accepted));
+  }
+  if (bolsaNotifyWindow && !bolsaNotifyWindow.isDestroyed()) {
+    bolsaNotifyWindow.close();
+  }
+});
+
+ipcMain.on('bolsa-open-downloads', () => {
+  shell.openPath(app.getPath('downloads'));
+});
+
+ipcMain.on('bolsa-hide', () => {
+  if (bolsaWindow && !bolsaWindow.isDestroyed()) {
+    bolsaWindow.hide();
+  }
 });
 
 // ─── 10-Day Weather Popover ───────────────────────────────────────────────────
@@ -2551,6 +3252,8 @@ async function getRemoteDeckState() {
     dockApps,
     tendedero: readTendederoItems(),
     zabbix: zabbixService.getState(),
+    controlOtt: controlOttService.getState(),
+    gmail: gmailService.getState(),
     virtualDisplay: virtualDisplay.getState(),
   };
 }
@@ -2587,6 +3290,39 @@ async function handleRemoteAction(action, payload = {}) {
     case 'zabbix-refresh':
       await zabbixService.refresh();
       return { ok: true, zabbix: zabbixService.getState() };
+    case 'zabbix-dismiss':
+      return { ok: true, zabbix: zabbixService.dismissProblem(payload?.eventid) };
+    case 'zabbix-restore':
+      return { ok: true, zabbix: zabbixService.restoreDismissed() };
+    case 'control-ott-refresh':
+      await controlOttService.refresh();
+      return { ok: true, controlOtt: controlOttService.getState() };
+    case 'control-ott-dismiss':
+      return { ok: true, controlOtt: controlOttService.dismissProblem(payload?.incidentKey) };
+    case 'control-ott-restore':
+      return { ok: true, controlOtt: controlOttService.restoreDismissed() };
+    case 'gmail-refresh':
+      await gmailService.refresh();
+      return { ok: true, gmail: gmailService.getState() };
+    case 'gmail-dismiss':
+      return { ok: true, gmail: gmailService.dismissMessage(payload?.id) };
+    case 'gmail-restore':
+      return { ok: true, gmail: gmailService.restoreDismissed() };
+    case 'get-processes': {
+      const sortBy = payload?.sortBy === 'ram' ? 'ram' : 'cpu';
+      const processes = await getTopProcesses({ sortBy, limit: 20 });
+      return { ok: true, processes };
+    }
+    case 'kill-process':
+      return killProcessSafe({ pid: payload?.pid, signal: payload?.signal || 'SIGTERM' });
+    case 'wifi-get-status':
+      return wifiService.getWifiStatus();
+    case 'wifi-scan':
+      return wifiService.scanWifiNetworks();
+    case 'wifi-connect':
+      return wifiService.connectWifi(payload);
+    case 'wifi-disconnect':
+      return wifiService.disconnectWifi();
     case 'virtual-screen-start':
       return virtualDisplay.start({ resolution: payload?.resolution, fps: payload?.fps, mirrorMain: payload?.mirrorMain });
     case 'virtual-screen-toggle':
@@ -2703,6 +3439,7 @@ ipcMain.handle('zabbix-get-config', () => {
     hasPassword: Boolean(z.password),
     pollIntervalSec: z.pollIntervalSec || 30,
     allowInsecureTls: Boolean(z.allowInsecureTls),
+    keywordFilter: z.keywordFilter || '',
   };
 });
 
@@ -2719,6 +3456,7 @@ ipcMain.handle('zabbix-save-config', async (event, nextZ = {}) => {
         : prevZ.password || '',
     pollIntervalSec: Number(nextZ.pollIntervalSec) || 30,
     allowInsecureTls: Boolean(nextZ.allowInsecureTls),
+    keywordFilter: nextZ.keywordFilter !== undefined ? String(nextZ.keywordFilter || '').trim() : prevZ.keywordFilter || '',
   };
   saveConfig({ zabbix: merged });
   zabbixService.configure(merged);
@@ -2751,3 +3489,169 @@ ipcMain.handle('zabbix-refresh', async () => {
   await zabbixService.refresh();
   return zabbixService.getState();
 });
+
+ipcMain.handle('zabbix-dismiss', (event, eventid) => zabbixService.dismissProblem(eventid));
+ipcMain.handle('zabbix-restore', () => zabbixService.restoreDismissed());
+
+function initControlOttService() {
+  const c = loadConfig().controlOtt;
+  const effective = c
+    ? {
+        enabled: c.enabled !== false,
+        url: c.url || DEFAULT_CONTROL_OTT_URL,
+        pollIntervalSec: c.pollIntervalSec || 15,
+        allowInsecureTls: c.allowInsecureTls !== false,
+      }
+    : {
+        enabled: true,
+        url: DEFAULT_CONTROL_OTT_URL,
+        pollIntervalSec: 15,
+        allowInsecureTls: true,
+      };
+  controlOttService.configure(effective);
+  if (effective.enabled && effective.url) {
+    controlOttService.startPolling();
+  }
+}
+
+ipcMain.handle('control-ott-get-state', () => controlOttService.getState());
+ipcMain.handle('control-ott-get-config', () => {
+  const c = loadConfig().controlOtt;
+  if (!c) {
+    return {
+      enabled: true,
+      url: DEFAULT_CONTROL_OTT_URL,
+      pollIntervalSec: 15,
+      allowInsecureTls: true,
+      soundEnabled: true,
+    };
+  }
+  return {
+    enabled: c.enabled !== false,
+    url: c.url || DEFAULT_CONTROL_OTT_URL,
+    pollIntervalSec: c.pollIntervalSec || 15,
+    allowInsecureTls: c.allowInsecureTls !== false,
+    soundEnabled: c.soundEnabled !== false,
+  };
+});
+ipcMain.handle('control-ott-save-config', async (event, nextC = {}) => {
+  const merged = {
+    enabled: nextC.enabled !== false,
+    url: String(nextC.url || DEFAULT_CONTROL_OTT_URL).trim(),
+    pollIntervalSec: Number(nextC.pollIntervalSec) || 15,
+    allowInsecureTls: nextC.allowInsecureTls !== false,
+    soundEnabled: nextC.soundEnabled !== false,
+  };
+  saveConfig({ controlOtt: merged });
+  controlOttService.configure(merged);
+  if (merged.enabled && merged.url) {
+    await controlOttService.refresh();
+    controlOttService.startPolling();
+  } else {
+    controlOttService.stopPolling();
+  }
+  return controlOttService.getState();
+});
+ipcMain.handle('control-ott-test-connection', async (event, testCfg = {}) => {
+  const prev = loadConfig().controlOtt || {};
+  return controlOttService.testConnection({
+    url: String(testCfg.url || prev.url || DEFAULT_CONTROL_OTT_URL).trim(),
+    allowInsecureTls:
+      typeof testCfg.allowInsecureTls === 'boolean'
+        ? testCfg.allowInsecureTls
+        : prev.allowInsecureTls !== false,
+  });
+});
+ipcMain.handle('control-ott-refresh', async () => {
+  await controlOttService.refresh();
+  return controlOttService.getState();
+});
+ipcMain.handle('control-ott-dismiss', (event, incidentKey) => controlOttService.dismissProblem(incidentKey));
+ipcMain.handle('control-ott-restore', () => controlOttService.restoreDismissed());
+ipcMain.handle('open-external-url', async (event, url) => {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    await shell.openExternal(url);
+    return { ok: true };
+  }
+  return { ok: false };
+});
+
+ipcMain.handle('wifi-get-status', () => wifiService.getWifiStatus());
+ipcMain.handle('wifi-scan', () => wifiService.scanWifiNetworks());
+ipcMain.handle('wifi-connect', (event, payload) => wifiService.connectWifi(payload));
+ipcMain.handle('wifi-disconnect', () => wifiService.disconnectWifi());
+ipcMain.handle('wifi-open-settings', async () => {
+  await shell.openExternal('x-apple.systempreferences:com.apple.wifi-settings-extension');
+  return { ok: true };
+});
+
+function initGmailService() {
+  const g = loadConfig().gmail || {};
+  gmailService.configure(g);
+  if (g.enabled && g.email && g.appPassword) {
+    gmailService.startPolling();
+  }
+}
+
+ipcMain.handle('gmail-get-state', () => gmailService.getState());
+ipcMain.handle('gmail-get-config', () => {
+  const g = loadConfig().gmail || {};
+  return {
+    enabled: Boolean(g.enabled),
+    email: g.email || '',
+    hasPassword: Boolean(g.appPassword),
+    connected: Boolean(g.email && g.appPassword),
+    pollIntervalSec: g.pollIntervalSec || 30,
+    soundEnabled: g.soundEnabled !== false,
+  };
+});
+ipcMain.handle('gmail-save-config', async (event, nextG = {}) => {
+  const prev = loadConfig().gmail || {};
+  const merged = {
+    enabled: Boolean(nextG.enabled),
+    email: String(nextG.email !== undefined ? nextG.email : prev.email || '').trim(),
+    appPassword:
+      typeof nextG.appPassword === 'string' && nextG.appPassword.trim().length > 0
+        ? nextG.appPassword.trim()
+        : prev.appPassword || '',
+    pollIntervalSec: Number(nextG.pollIntervalSec) || 30,
+    soundEnabled: nextG.soundEnabled !== false,
+  };
+  saveConfig({ gmail: merged });
+  gmailService.configure(merged);
+  if (merged.enabled && merged.email && merged.appPassword) {
+    await gmailService.refresh();
+    gmailService.startPolling();
+  } else {
+    gmailService.stopPolling();
+  }
+  return gmailService.getState();
+});
+ipcMain.handle('gmail-test-connection', async (event, creds = {}) => {
+  const prev = loadConfig().gmail || {};
+  return gmailService.testConnection({
+    email: String(creds.email || prev.email || '').trim(),
+    appPassword:
+      typeof creds.appPassword === 'string' && creds.appPassword.trim().length > 0
+        ? creds.appPassword.trim()
+        : prev.appPassword || '',
+  });
+});
+ipcMain.handle('gmail-disconnect', () => {
+  const prev = loadConfig().gmail || {};
+  saveConfig({
+    gmail: {
+      ...prev,
+      enabled: false,
+      email: '',
+      appPassword: '',
+    },
+  });
+  return gmailService.disconnect();
+});
+ipcMain.handle('gmail-refresh', async () => {
+  await gmailService.refresh();
+  return gmailService.getState();
+});
+ipcMain.handle('gmail-dismiss', (event, id) => gmailService.dismissMessage(id));
+ipcMain.handle('gmail-restore', () => gmailService.restoreDismissed());

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    .card {
+      width: 100%;
+      height: 100%;
+      padding: 8px;
+      border-radius: 14px;
+      background: rgba(10, 12, 18, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .app-icon {
+      width: 16px;
+      height: 16px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    .title-wrap {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .proc {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: #67e8f9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .title {
+      font-size: 11px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.92);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .thumb-box {
+      flex: 1;
+      min-height: 0;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .thumb-img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .fallback {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: rgba(255, 255, 255, 0.5);
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .fallback img {
+      width: 36px;
+      height: 36px;
+      object-fit: contain;
+      opacity: 0.85;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <img id="icon" class="app-icon" src="" alt="" style="display:none;" />
+      <div class="title-wrap">
+        <div id="proc" class="proc"></div>
+        <div id="title" class="title"></div>
+      </div>
+    </div>
+    <div class="thumb-box">
+      <img id="thumb" class="thumb-img" src="" alt="" style="display:none;" />
+      <div id="fallback" class="fallback" style="display:none;">
+        <img id="fallback-icon" src="" alt="" style="display:none;" />
+        <span>Ventana minimizada</span>
+      </div>
+    </div>
+  </div>
+  <script>
+    function applyData(data) {
+      if (!data) return;
+      const iconEl = document.getElementById('icon');
+      const procEl = document.getElementById('proc');
+      const titleEl = document.getElementById('title');
+      const thumbEl = document.getElementById('thumb');
+      const fallbackEl = document.getElementById('fallback');
+      const fallbackIconEl = document.getElementById('fallback-icon');
+
+      procEl.textContent = data.proc || 'Aplicación';
+      titleEl.textContent = data.title || '';
+
+      if (data.icon) {
+        iconEl.src = data.icon;
+        iconEl.style.display = 'block';
+        fallbackIconEl.src = data.icon;
+        fallbackIconEl.style.display = 'block';
+      } else {
+        iconEl.style.display = 'none';
+        fallbackIconEl.style.display = 'none';
+      }
+
+      if (data.thumbnailDataUrl) {
+        thumbEl.src = data.thumbnailDataUrl;
+        thumbEl.style.display = 'block';
+        fallbackEl.style.display = 'none';
+      } else {
+        thumbEl.style.display = 'none';
+        fallbackEl.style.display = 'flex';
+      }
+    }
+
+    if (window.electronAPI && window.electronAPI.onPreviewData) {
+      window.electronAPI.onPreviewData(applyData);
+    }
+  </script>
+</body>
+</html>

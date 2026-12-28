@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Bolsa — MOUSE FIX</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #f8fafc;
+      overflow: hidden;
+      height: 100%;
+    }
+    .wrap {
+      padding: 8px;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+    .shell {
+      flex: 1;
+      background: rgba(14, 16, 22, 0.92);
+      backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 18px;
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.6);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow: hidden;
+      position: relative;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.72);
+      -webkit-app-region: drag;
+    }
+    .header-actions {
+      display: flex;
+      gap: 6px;
+      -webkit-app-region: no-drag;
+    }
+    .btn {
+      -webkit-app-region: no-drag;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #e2e8f0;
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, rgba(6, 182, 212, 0.85), rgba(59, 130, 246, 0.85));
+      border-color: rgba(34, 211, 238, 0.5);
+      color: #fff;
+    }
+    .btn-primary:hover { filter: brightness(1.1); }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.35); border-color: rgba(239, 68, 68, 0.5); }
+
+    .dropzone {
+      border: 1.5px dashed rgba(34, 211, 238, 0.35);
+      background: rgba(255, 255, 255, 0.03);
+      border-radius: 12px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-height: 115px;
+      max-height: 145px;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .dropzone.drag-over {
+      border-color: #22d3ee;
+      background: rgba(34, 211, 238, 0.12);
+    }
+    .dropzone-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.65);
+    }
+    .items-list {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .item-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+    .item-main {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+    .item-tag {
+      font-size: 9px;
+      font-weight: 800;
+      text-transform: uppercase;
+      padding: 1px 5px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .tag-file { background: rgba(59, 130, 246, 0.25); color: #93c5fd; }
+    .tag-tend { background: rgba(6, 182, 212, 0.25); color: #67e8f9; }
+    .item-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: #f1f5f9;
+    }
+    .item-size {
+      font-size: 10px;
+      color: rgba(255, 255, 255, 0.45);
+      flex-shrink: 0;
+    }
+    .item-del {
+      background: transparent;
+      border: none;
+      color: rgba(255, 255, 255, 0.5);
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+      padding: 0 3px;
+    }
+    .item-del:hover { color: #f87171; }
+
+    .section {
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .section-title {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: rgba(255, 255, 255, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .input {
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px;
+      color: #fff;
+      padding: 5px 8px;
+      font-size: 11px;
+      outline: none;
+      user-select: text;
+    }
+    .input:focus { border-color: rgba(34, 211, 238, 0.7); }
+    .code-input {
+      width: 110px;
+      text-transform: uppercase;
+      font-family: "Cascadia Code", Consolas, monospace;
+      letter-spacing: 0.12em;
+      text-align: center;
+      font-weight: 700;
+    }
+    .code-result {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(6, 182, 212, 0.14);
+      border: 1px solid rgba(34, 211, 238, 0.4);
+      border-radius: 8px;
+      padding: 5px 8px;
+      font-size: 11px;
+    }
+    .code-result.active { display: flex; }
+    .code-badge {
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      color: #67e8f9;
+    }
+
+    .peers-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 72px;
+      overflow-y: auto;
+    }
+    .peer-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #f1f5f9;
+      border-radius: 9px;
+      padding: 5px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .peer-btn:hover {
+      border-color: rgba(34, 211, 238, 0.75);
+      background: rgba(34, 211, 238, 0.14);
+    }
+    .peer-os {
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #cbd5e1;
+    }
+
+    .settings-panel {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      background: rgba(8, 10, 15, 0.98);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      border-radius: 12px;
+      padding: 10px;
+      position: absolute;
+      inset: 42px 12px 12px 12px;
+      z-index: 20;
+    }
+    .settings-panel.active { display: flex; }
+    .field-grid {
+      display: grid;
+      grid-template-columns: 1fr 80px;
+      gap: 6px;
+    }
+    .label {
+      font-size: 10px;
+      color: rgba(255, 255, 255, 0.6);
+      margin-bottom: 2px;
+      display: block;
+    }
+
+    .progress-wrap {
+      display: none;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .progress-wrap.active { display: flex; }
+    .progress-bar {
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #06b6d4, #3b82f6);
+      transition: width 0.15s ease;
+    }
+    .status-line {
+      font-size: 11px;
+      color: #94a3b8;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 18px;
+    }
+    .status-line.ok { color: #67e8f9; }
+    .status-line.err { color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="shell">
+      <div class="header">
+        <span>Bolsa (<span id="count">0</span>) · <span id="total-size">0 B</span></span>
+        <div class="header-actions">
+          <button class="btn btn-danger" id="btn-clear">Vaciar</button>
+          <button class="btn" id="btn-hide">Ocultar</button>
+        </div>
+      </div>
+
+      <div class="dropzone" id="dropzone">
+        <div class="dropzone-top">
+          <span>Arrastrá archivos o ítems del Tendedero aquí</span>
+          <button class="btn" id="btn-pick">+ Archivos</button>
+        </div>
+        <div class="items-list" id="items-list"></div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">
+          <span>Nube · Google Drive (48 h)</span>
+          <button class="btn btn-primary" id="btn-send-cloud">Enviar a la Nube</button>
+        </div>
+        <div class="code-result" id="code-result">
+          <div>
+            <div style="font-size:10px;color:#cbd5e1;">Código válido por 48 h (<span id="code-exp"></span>)</div>
+            <div class="code-badge" id="code-value">------</div>
+          </div>
+          <button class="btn" id="btn-copy-code">Copiar código</button>
+        </div>
+        <div class="row">
+          <input class="input code-input" id="input-code" maxlength="6" placeholder="CÓDIGO" />
+          <button class="btn" id="btn-download-code">Descargar por código</button>
+          <button class="btn" id="btn-open-downloads" title="Abrir carpeta Descargas">Descargas</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">
+          <span>Red Local (clic para enviar)</span>
+          <button class="btn" id="btn-refresh-peers">Buscar</button>
+        </div>
+        <div class="peers-list" id="peers-list">
+          <span style="font-size:11px;color:rgba(255,255,255,0.45);">Buscando PC/Mac con MOUSE FIX...</span>
+        </div>
+      </div>
+
+      <div class="progress-wrap" id="progress-wrap">
+        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+      </div>
+      <div class="status-line" id="status-line">
+        <span id="status-text">Listo</span>
+        <button class="btn btn-danger" id="btn-cancel-cloud" style="display:none;padding:2px 8px;font-size:10px;">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const countEl = document.getElementById('count');
+    const totalSizeEl = document.getElementById('total-size');
+    const itemsListEl = document.getElementById('items-list');
+    const dropzoneEl = document.getElementById('dropzone');
+    const peersListEl = document.getElementById('peers-list');
+    const statusLineEl = document.getElementById('status-line');
+    const statusTextEl = document.getElementById('status-text');
+    const progressWrapEl = document.getElementById('progress-wrap');
+    const progressFillEl = document.getElementById('progress-fill');
+    const cancelCloudBtn = document.getElementById('btn-cancel-cloud');
+    const codeResultEl = document.getElementById('code-result');
+    const codeValueEl = document.getElementById('code-value');
+    const codeExpEl = document.getElementById('code-exp');
+
+    let currentItems = [];
+    let currentPeers = [];
+
+    function formatBytes(bytes) {
+      const n = Number(bytes) || 0;
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+      return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    }
+
+    function setStatus(text, type = '') {
+      statusTextEl.textContent = text;
+      statusLineEl.className = `status-line ${type}`.trim();
+    }
+
+    function setProgress(percent, allowCancel = false) {
+      if (percent === null || percent === undefined) {
+        progressWrapEl.classList.remove('active');
+        progressFillEl.style.width = '0%';
+        cancelCloudBtn.style.display = 'none';
+        return;
+      }
+      progressWrapEl.classList.add('active');
+      progressFillEl.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+      if (allowCancel) cancelCloudBtn.style.display = 'inline-block';
+    }
+
+    function renderItems(items) {
+      currentItems = Array.isArray(items) ? items : [];
+      countEl.textContent = String(currentItems.length);
+      const total = currentItems.reduce((s, it) => s + (Number(it.size) || 0), 0);
+      totalSizeEl.textContent = formatBytes(total);
+      itemsListEl.innerHTML = '';
+
+      if (currentItems.length === 0) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'font-size:11px;color:rgba(255,255,255,0.38);padding:14px 4px;text-align:center;';
+        empty.textContent = 'La Bolsa está vacía';
+        itemsListEl.appendChild(empty);
+        return;
+      }
+
+      for (const it of currentItems) {
+        const row = document.createElement('div');
+        row.className = 'item-row';
+
+        const main = document.createElement('div');
+        main.className = 'item-main';
+
+        const tag = document.createElement('span');
+        const isTend = it.kind === 'tendedero-text' || it.kind === 'tendedero-image';
+        tag.className = `item-tag ${isTend ? 'tag-tend' : 'tag-file'}`;
+        tag.textContent = isTend ? 'Tendedero' : 'Archivo';
+
+        const name = document.createElement('span');
+        name.className = 'item-name';
+        name.textContent = it.name || 'elemento';
+
+        main.appendChild(tag);
+        main.appendChild(name);
+
+        const size = document.createElement('span');
+        size.className = 'item-size';
+        size.textContent = formatBytes(it.size);
+
+        const del = document.createElement('button');
+        del.className = 'item-del';
+        del.textContent = '×';
+        del.title = 'Quitar';
+        del.addEventListener('click', async () => {
+          const res = await window.electronAPI.bolsaRemoveItem(it.id);
+          renderItems(res.items);
+        });
+
+        row.appendChild(main);
+        row.appendChild(size);
+        row.appendChild(del);
+        itemsListEl.appendChild(row);
+      }
+    }
+
+    function renderPeers(peers) {
+      currentPeers = Array.isArray(peers) ? peers : [];
+      peersListEl.innerHTML = '';
+
+      if (currentPeers.length === 0) {
+        const empty = document.createElement('span');
+        empty.style.cssText = 'font-size:11px;color:rgba(255,255,255,0.45);';
+        empty.textContent = 'Ninguna PC/Mac detectada aún en la red local';
+        peersListEl.appendChild(empty);
+        return;
+      }
+
+      for (const peer of currentPeers) {
+        const btn = document.createElement('button');
+        btn.className = 'peer-btn';
+
+        const osBadge = document.createElement('span');
+        osBadge.className = 'peer-os';
+        osBadge.textContent = peer.platform === 'darwin' ? 'MAC' : 'WIN';
+
+        const label = document.createElement('span');
+        label.textContent = peer.hostname;
+
+        btn.appendChild(osBadge);
+        btn.appendChild(label);
+
+        btn.addEventListener('click', async () => {
+          if (currentItems.length === 0) {
+            setStatus('Agregá al menos un archivo o ítem del Tendedero primero.', 'err');
+            return;
+          }
+          setStatus(`Esperando que ${peer.hostname} acepte...`);
+          setProgress(5);
+          const res = await window.electronAPI.bolsaSendLan(peer.id);
+          setProgress(null);
+          if (!res.ok) {
+            setStatus(res.error || 'Error al enviar por red local.', 'err');
+          } else if (!res.accepted) {
+            setStatus(`${peer.hostname} rechazó o no respondió la transferencia.`, 'err');
+          } else {
+            setStatus(`Enviado a ${peer.hostname} (${res.sentCount} elemento/s).`, 'ok');
+          }
+        });
+
+        peersListEl.appendChild(btn);
+      }
+    }
+
+    // Drag & Drop anywhere on Bolsa window (OS files + Tendedero cards)
+    function handleDragOver(e) {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      dropzoneEl.classList.add('drag-over');
+    }
+    function handleDragLeave(e) {
+      if (!e.relatedTarget || !document.body.contains(e.relatedTarget)) {
+        dropzoneEl.classList.remove('drag-over');
+      }
+    }
+    async function handleDrop(e) {
+      e.preventDefault();
+      dropzoneEl.classList.remove('drag-over');
+
+      const files = Array.from(e.dataTransfer?.files || []);
+      const paths = files.map((f) => window.electronAPI.getPathForFile(f)).filter(Boolean);
+      if (paths.length > 0) {
+        const res = await window.electronAPI.bolsaAddFiles(paths);
+        renderItems(res.items);
+        setStatus(`${res.addedCount} archivo(s) agregado(s).`, 'ok');
+        return;
+      }
+
+      const plain = e.dataTransfer?.getData('text/plain') || '';
+      const tendId = plain.startsWith('mousefix-tendedero:') ? plain.slice('mousefix-tendedero:'.length) : null;
+      const res = await window.electronAPI.bolsaDropTendedero(tendId);
+      renderItems(res.items);
+      if (res.ok) setStatus('Ítem del Tendedero agregado a la Bolsa.', 'ok');
+    }
+
+    document.addEventListener('dragover', handleDragOver);
+    document.addEventListener('dragleave', handleDragLeave);
+    document.addEventListener('drop', handleDrop);
+
+    document.getElementById('btn-pick').addEventListener('click', async () => {
+      const res = await window.electronAPI.bolsaPickFiles();
+      if (res?.items) renderItems(res.items);
+    });
+
+    document.getElementById('btn-clear').addEventListener('click', async () => {
+      await window.electronAPI.bolsaClear();
+      codeResultEl.classList.remove('active');
+      renderItems([]);
+      setStatus('Bolsa vaciada.');
+    });
+
+    document.getElementById('btn-hide').addEventListener('click', () => {
+      window.electronAPI.bolsaHide();
+    });
+
+    cancelCloudBtn.addEventListener('click', async () => {
+      cancelCloudBtn.disabled = true;
+      setStatus('Cancelando transferencia...');
+      await window.electronAPI.bolsaCancelCloud();
+    });
+
+    document.getElementById('btn-send-cloud').addEventListener('click', async () => {
+      if (currentItems.length === 0) {
+        setStatus('La Bolsa está vacía.', 'err');
+        return;
+      }
+      const btn = document.getElementById('btn-send-cloud');
+      btn.disabled = true;
+      cancelCloudBtn.disabled = false;
+      setStatus('Subiendo a Google Drive...');
+      setProgress(2, true);
+      const res = await window.electronAPI.bolsaSendCloud();
+      btn.disabled = false;
+      setProgress(null);
+
+      if (res.cancelled) {
+        setStatus('Subida cancelada.', 'err');
+        return;
+      }
+      if (!res.ok) {
+        setStatus(res.error || 'Error al subir a la nube.', 'err');
+        return;
+      }
+      codeValueEl.textContent = res.code;
+      const expDate = new Date(res.expiresAt);
+      codeExpEl.textContent = expDate.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' });
+      codeResultEl.classList.add('active');
+      setStatus(`Subido a Google Drive. Código: ${res.code}`, 'ok');
+    });
+
+    document.getElementById('btn-copy-code').addEventListener('click', () => {
+      const code = codeValueEl.textContent;
+      if (code && code !== '------') {
+        navigator.clipboard?.writeText(code);
+        setStatus(`Código ${code} copiado al portapapeles.`, 'ok');
+      }
+    });
+
+    document.getElementById('btn-download-code').addEventListener('click', async () => {
+      const input = document.getElementById('input-code');
+      const code = input.value.trim();
+      if (!code) {
+        setStatus('Ingresá un código de 6 caracteres.', 'err');
+        return;
+      }
+      setStatus(`Descargando código ${code.toUpperCase()}...`);
+      setProgress(10);
+      const res = await window.electronAPI.bolsaDownloadCode(code);
+      setProgress(null);
+      if (!res.ok) {
+        setStatus(res.error || 'No se pudo descargar.', 'err');
+        return;
+      }
+      const parts = [];
+      if (res.downloadedFiles.length > 0) {
+        parts.push(`${res.downloadedFiles.length} archivo(s) en Descargas`);
+      }
+      if (res.tendederoCount > 0) {
+        parts.push(`${res.tendederoCount} recorte(s) copiado(s) al portapapeles (Ctrl+V)`);
+      }
+      setStatus(parts.length > 0 ? `Listo: ${parts.join(' · ')}` : 'Descarga completada.', 'ok');
+      input.value = '';
+    });
+
+    document.getElementById('btn-open-downloads').addEventListener('click', () => {
+      window.electronAPI.bolsaOpenDownloads();
+    });
+
+    document.getElementById('btn-refresh-peers').addEventListener('click', async () => {
+      const peers = await window.electronAPI.bolsaRefreshPeers();
+      renderPeers(peers);
+      setStatus('Buscando equipos en la red local...');
+    });
+
+    // Live updates from main
+    window.electronAPI.bolsaGetState().then((st) => {
+      renderItems(st.items);
+      renderPeers(st.peers);
+    });
+    window.electronAPI.onBolsaUpdated(renderItems);
+    window.electronAPI.onBolsaPeersUpdated(renderPeers);
+    window.electronAPI.onBolsaProgress((p) => {
+      if (typeof p?.percent === 'number') {
+        setProgress(p.percent, p.phase === 'upload' || p.phase === 'download');
+        if (p.totalBytes > 0) {
+          const verb = p.phase === 'download' ? 'Descargando' : 'Subiendo';
+          setStatus(`${verb}... ${p.percent}% (${formatBytes(p.transferredBytes)} / ${formatBytes(p.totalBytes)})`);
+        }
+      } else if (p?.state === 'waiting-accept') {
+        setStatus(`Esperando que ${p.hostname} acepte...`);
+      }
+    });
+    window.electronAPI.onBolsaDeliveryDone((summary) => {
+      setStatus(
+        `Recibido de ${summary.senderHostname}: ${summary.downloadedFiles.length} archivo(s), ${summary.tendederoCount} recorte(s)`,
+        'ok'
+      );
+    });
+  </script>
+</body>
+</html>

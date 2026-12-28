@@ -171,16 +171,257 @@
     }
   }
 
-  tabNavEl.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-tab]');
-    if (!btn) return;
-    activeTab = btn.getAttribute('data-tab');
+  function switchTab(nextTab) {
+    if (!nextTab) return;
+    activeTab = nextTab;
     tabNavEl.querySelectorAll('.tab-btn').forEach((b) => {
       b.classList.toggle('active', b.getAttribute('data-tab') === activeTab);
     });
     document.querySelectorAll('.tab-panel').forEach((p) => {
       p.classList.toggle('hidden', p.id !== `tab-${activeTab}`);
     });
+  }
+
+  tabNavEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tab]');
+    if (!btn) return;
+    switchTab(btn.getAttribute('data-tab'));
+  });
+
+  const monitorModalEl = document.getElementById('monitor-modal');
+  const mmBodyEl = document.getElementById('mm-body');
+  let latestMetricsState = {};
+  let monitorModalTab = 'cpu';
+  let mmProcesses = [];
+  let mmWifiStatus = null;
+  let mmWifiNetworks = [];
+  let mmWifiPromptSsid = '';
+
+  function formatBytesMem(bytes) {
+    const v = Number(bytes) || 0;
+    const mb = v / (1024 * 1024);
+    if (mb < 1024) return `${Math.round(mb)} MB`;
+    return `${(mb / 1024).toFixed(2)} GB`;
+  }
+
+  function renderMonitorModal() {
+    if (!monitorModalEl || monitorModalEl.classList.contains('hidden')) return;
+    monitorModalEl.querySelectorAll('[data-mm-tab]').forEach((b) => {
+      const active = b.getAttribute('data-mm-tab') === monitorModalTab;
+      b.style.background = active ? 'rgba(34,211,238,0.28)' : '';
+      b.style.borderColor = active ? 'rgba(34,211,238,0.6)' : '';
+      b.style.color = active ? '#fff' : '';
+    });
+
+    const m = latestMetricsState || {};
+    if (monitorModalTab === 'cpu' || monitorModalTab === 'ram') {
+      const isCpu = monitorModalTab === 'cpu';
+      const pct = Math.round(isCpu ? (m.cpuPct || 0) : (m.ramPct || 0));
+      const sub = isCpu
+        ? 'Uso total de CPU'
+        : `${formatBytesMem(m.ramUsedBytes)} / ${formatBytesMem(m.ramTotalBytes)}`;
+      const extraBtn = !isCpu
+        ? `<button type="button" class="mini-btn" id="mm-trim-chrome">Liberar Chrome</button>`
+        : '';
+      const rows = mmProcesses.length === 0
+        ? '<div class="empty-state">Cargando procesos...</div>'
+        : mmProcesses.map((p) => `
+          <div class="monitor-item" style="padding:8px 10px;">
+            <div class="monitor-top">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.name || 'Proceso')} <span style="opacity:.5;font-size:10px;">#${p.pid}</span></span>
+              <span style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                <span>${isCpu ? `${(Number(p.cpuPct) || 0).toFixed(1)}%` : formatBytesMem(p.memBytes)}</span>
+                ${p.protected ? '' : `<button type="button" class="mini-btn mini-btn-rose" data-mm-kill="${esc(p.pid)}">×</button>`}
+              </span>
+            </div>
+          </div>
+        `).join('');
+      mmBodyEl.innerHTML = `
+        <div class="monitor-item">
+          <div class="monitor-top"><span>${esc(sub)}</span><span>${pct}% ${extraBtn}</span></div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;">${rows}</div>
+      `;
+      return;
+    }
+
+    if (monitorModalTab === 'battery') {
+      const pct = m.batteryPct ?? 100;
+      const st = m.batteryCharging ? 'Cargando' : (m.batteryPluggedIn ? 'Conectado' : 'En batería');
+      const rem = m.batteryTimeRemainingMin > 0
+        ? `${Math.floor(m.batteryTimeRemainingMin / 60)}h ${String(m.batteryTimeRemainingMin % 60).padStart(2, '0')}m restantes`
+        : st;
+      mmBodyEl.innerHTML = `
+        <div class="monitor-item">
+          <div class="monitor-top"><span>Batería</span><span>${pct}%</span></div>
+          <div class="monitor-meta">${esc(rem)}</div>
+        </div>
+        <div class="monitor-item">
+          <div class="monitor-top"><span>Estado</span><span>${esc(st)}</span></div>
+          <div class="monitor-meta">Salud: ${m.batteryHealthPct ?? 100}% · Ciclos: ${m.batteryCycleCount ?? 0}</div>
+        </div>
+      `;
+      return;
+    }
+
+    // net & wifi
+    const wifiTitle = mmWifiStatus?.connected
+      ? `${mmWifiStatus.ssid} (${mmWifiStatus.signalPct}%)`
+      : (mmWifiStatus?.available === false ? 'Sin adaptador Wi-Fi' : 'Desconectado');
+    const netItems = mmWifiNetworks.map((n) => `
+      <div class="monitor-item" style="padding:8px 10px;">
+        <div class="monitor-top">
+          <span>${n.secured ? '🔒 ' : ''}${esc(n.ssid)} ${n.connected ? '<span style="color:#34d399;font-size:10px;">(Conectada)</span>' : (n.saved ? '<span style="opacity:.6;font-size:10px;">(Guardada)</span>' : '')}</span>
+          <span>${n.signalPct}% ${n.connected ? '' : `<button type="button" class="mini-btn" data-wifi-conn="${esc(n.ssid)}" data-wifi-saved="${n.saved ? '1' : '0'}" data-wifi-sec="${n.secured ? '1' : '0'}">Conectar</button>`}</span>
+        </div>
+        ${mmWifiPromptSsid === n.ssid ? `
+          <div style="display:flex;gap:6px;margin-top:6px;">
+            <input type="password" id="mm-wifi-pass" class="text-input" placeholder="Contraseña Wi-Fi" style="margin-bottom:0;flex:1;">
+            <button type="button" class="deck-btn deck-btn-emerald" id="mm-wifi-join" data-ssid="${esc(n.ssid)}">Unirse</button>
+          </div>
+        ` : ''}
+      </div>
+    `).join('');
+
+    mmBodyEl.innerHTML = `
+      <div class="monitor-item">
+        <div class="monitor-top"><span>Velocidad</span><span>↓ ${esc(formatSpeed(m.downBps))} · ↑ ${esc(formatSpeed(m.upBps))}</span></div>
+        <div class="monitor-meta">Interfaz: ${esc(m.iface || 'en0')} · Sesión: ↓ ${esc(formatBytesMem(m.totalDownBytes))} / ↑ ${esc(formatBytesMem(m.totalUpBytes))}</div>
+      </div>
+      <div class="monitor-item">
+        <div class="monitor-top">
+          <span>Wi-Fi: ${esc(wifiTitle)}</span>
+          <span style="display:flex;gap:6px;">
+            ${mmWifiStatus?.connected ? '<button type="button" class="mini-btn mini-btn-rose" id="mm-wifi-disc">Desconectar</button>' : ''}
+            <button type="button" class="mini-btn" id="mm-wifi-scan">Escanear</button>
+          </span>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">${netItems}</div>
+    `;
+  }
+
+  async function loadMonitorModalData() {
+    if (monitorModalTab === 'cpu' || monitorModalTab === 'ram') {
+      const res = await apiJson('POST', '/api/action', { action: 'get-processes', payload: { sortBy: monitorModalTab } });
+      if (res.data?.ok && Array.isArray(res.data.processes)) {
+        mmProcesses = res.data.processes;
+        renderMonitorModal();
+      }
+    } else if (monitorModalTab === 'net') {
+      const res = await apiJson('POST', '/api/action', { action: 'wifi-get-status', payload: {} });
+      if (res.data) {
+        mmWifiStatus = res.data;
+        renderMonitorModal();
+      }
+    }
+  }
+
+  function openMonitorModal(tab) {
+    monitorModalTab = tab || 'cpu';
+    mmProcesses = [];
+    mmWifiPromptSsid = '';
+    monitorModalEl?.classList.remove('hidden');
+    renderMonitorModal();
+    loadMonitorModalData();
+  }
+
+  document.getElementById('metric-card-cpu')?.addEventListener('click', () => openMonitorModal('cpu'));
+  document.getElementById('metric-card-ram')?.addEventListener('click', () => openMonitorModal('ram'));
+  document.getElementById('metric-card-battery')?.addEventListener('click', () => openMonitorModal('battery'));
+  document.getElementById('metric-card-net')?.addEventListener('click', () => openMonitorModal('net'));
+
+  document.getElementById('btn-mm-close')?.addEventListener('click', () => monitorModalEl?.classList.add('hidden'));
+  monitorModalEl?.addEventListener('click', async (e) => {
+    if (e.target === monitorModalEl) {
+      monitorModalEl.classList.add('hidden');
+      return;
+    }
+    const tabBtn = e.target.closest('[data-mm-tab]');
+    if (tabBtn) {
+      monitorModalTab = tabBtn.getAttribute('data-mm-tab');
+      mmProcesses = [];
+      renderMonitorModal();
+      loadMonitorModalData();
+      return;
+    }
+    if (e.target.id === 'mm-trim-chrome') {
+      sendAction('optimize-chrome', {}, () => loadMonitorModalData());
+      return;
+    }
+    const killBtn = e.target.closest('[data-mm-kill]');
+    if (killBtn) {
+      const pid = Number(killBtn.getAttribute('data-mm-kill'));
+      sendAction('kill-process', { pid }, () => loadMonitorModalData());
+      return;
+    }
+    if (e.target.id === 'mm-wifi-scan') {
+      showToast('Escaneando Wi-Fi...');
+      const res = await apiJson('POST', '/api/action', { action: 'wifi-scan', payload: {} });
+      if (res.data?.status) mmWifiStatus = res.data.status;
+      if (Array.isArray(res.data?.networks)) mmWifiNetworks = res.data.networks;
+      renderMonitorModal();
+      return;
+    }
+    if (e.target.id === 'mm-wifi-disc') {
+      const res = await apiJson('POST', '/api/action', { action: 'wifi-disconnect', payload: {} });
+      if (res.data?.status) mmWifiStatus = res.data.status;
+      mmWifiNetworks = mmWifiNetworks.map((n) => ({ ...n, connected: false }));
+      renderMonitorModal();
+      return;
+    }
+    const connBtn = e.target.closest('[data-wifi-conn]');
+    if (connBtn) {
+      const ssid = connBtn.getAttribute('data-wifi-conn');
+      const saved = connBtn.getAttribute('data-wifi-saved') === '1';
+      const secured = connBtn.getAttribute('data-wifi-sec') === '1';
+      if (!saved && secured) {
+        mmWifiPromptSsid = mmWifiPromptSsid === ssid ? '' : ssid;
+        renderMonitorModal();
+        return;
+      }
+      const res = await apiJson('POST', '/api/action', { action: 'wifi-connect', payload: { ssid, isOpen: !secured } });
+      if (res.data?.ok) {
+        showToast(`Conectado a ${ssid}`);
+        mmWifiStatus = res.data.status || mmWifiStatus;
+        const sc = await apiJson('POST', '/api/action', { action: 'wifi-scan', payload: {} });
+        if (Array.isArray(sc.data?.networks)) mmWifiNetworks = sc.data.networks;
+        renderMonitorModal();
+      } else {
+        showToast(res.data?.error || 'Error al conectar');
+      }
+      return;
+    }
+    if (e.target.id === 'mm-wifi-join') {
+      const ssid = e.target.getAttribute('data-ssid');
+      const password = document.getElementById('mm-wifi-pass')?.value || '';
+      const res = await apiJson('POST', '/api/action', { action: 'wifi-connect', payload: { ssid, password, isOpen: false } });
+      if (res.data?.ok) {
+        mmWifiPromptSsid = '';
+        showToast(`Conectado a ${ssid}`);
+        mmWifiStatus = res.data.status || mmWifiStatus;
+        const sc = await apiJson('POST', '/api/action', { action: 'wifi-scan', payload: {} });
+        if (Array.isArray(sc.data?.networks)) mmWifiNetworks = sc.data.networks;
+        renderMonitorModal();
+      } else {
+        showToast(res.data?.error || 'Error al conectar');
+      }
+    }
+  });
+
+  ['summary-ping-card', 'summary-zabbix-card', 'summary-ott-card', 'summary-gmail-card'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('click', () => switchTab('monitores'));
+  });
+
+  document.getElementById('gmail-list')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-gmail-dismiss]');
+    if (btn) {
+      sendAction('gmail-dismiss', { id: btn.getAttribute('data-gmail-dismiss') }, () => fetchState());
+    }
+  });
+
+  document.getElementById('btn-gmail-restore')?.addEventListener('click', () => {
+    sendAction('gmail-restore', {}, () => fetchState());
   });
 
   deckView.addEventListener('click', (e) => {
@@ -189,14 +430,28 @@
     sendAction(btn.getAttribute('data-action'), {});
   });
 
+  async function acquireWakeLock() {
+    if (!navigator.wakeLock?.request) return false;
+    try {
+      wakeLockObj = await navigator.wakeLock.request('screen');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && keepAwakeEnabled) {
+      acquireWakeLock();
+    }
+  });
+
   keepAwakeBtn.addEventListener('click', async () => {
     keepAwakeEnabled = !keepAwakeEnabled;
     keepAwakeBtn.classList.toggle('active', keepAwakeEnabled);
     if (keepAwakeEnabled) {
-      try {
-        if (navigator.wakeLock?.request) wakeLockObj = await navigator.wakeLock.request('screen');
-      } catch {}
-      showToast('Pantalla activa');
+      const ok = await acquireWakeLock();
+      showToast(ok ? 'Pantalla activa' : 'WakeLock requiere HTTPS en móvil');
     } else {
       try { await wakeLockObj?.release(); } catch {}
       wakeLockObj = null;
@@ -307,7 +562,7 @@
       return '<div class="empty-state">Sin capturas recientes</div>';
     }
     return items.map((ti) => {
-      if (ti.type === 'text' && ti.text) {
+      if ((ti.type === 'text' || ti.kind === 'text') && ti.text) {
         return `<div class="tend-card" data-tend-text="${esc(ti.text)}"><span class="tend-badge tend-badge-txt">Texto · Tocá para copiar</span><div class="tend-text">${esc(ti.text)}</div></div>`;
       }
       if (ti.filePath) {
@@ -415,6 +670,28 @@
     }
   });
 
+  document.getElementById('zabbix-list')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-zbx-dismiss]');
+    if (btn) {
+      sendAction('zabbix-dismiss', { eventid: btn.getAttribute('data-zbx-dismiss') }, () => fetchState());
+    }
+  });
+
+  document.getElementById('btn-zbx-restore')?.addEventListener('click', () => {
+    sendAction('zabbix-restore', {}, () => fetchState());
+  });
+
+  document.getElementById('ott-list')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ott-dismiss]');
+    if (btn) {
+      sendAction('control-ott-dismiss', { incidentKey: btn.getAttribute('data-ott-dismiss') }, () => fetchState());
+    }
+  });
+
+  document.getElementById('btn-ott-restore')?.addEventListener('click', () => {
+    sendAction('control-ott-restore', {}, () => fetchState());
+  });
+
   /* ---- Virtual Screen & True Fullscreen ---- */
   const screenOverlay = document.getElementById('screen-overlay');
   const screenToolbar = document.getElementById('screen-toolbar');
@@ -469,10 +746,36 @@
     }).catch(() => {});
   }
 
-  document.getElementById('btn-virtual-screen').addEventListener('click', () => {
+  document.getElementById('btn-virtual-screen').addEventListener('click', async () => {
+    const btnVirtual = document.getElementById('btn-virtual-screen');
+    const vStatus = document.getElementById('virtual-screen-status');
     const resolution = document.getElementById('screen-resolution')?.value || '1024x600';
     const mirrorMain = document.getElementById('screen-mode')?.value === 'mirror';
-    sendAction('virtual-screen-toggle', { resolution, mirrorMain }, () => fetchState());
+    if (btnVirtual) {
+      btnVirtual.disabled = true;
+      btnVirtual.textContent = 'Procesando...';
+    }
+    if (vStatus) vStatus.textContent = 'Conectando pantalla...';
+    try {
+      const { status, data } = await apiJson('POST', '/api/action', {
+        action: 'virtual-screen-toggle',
+        payload: { resolution, mirrorMain },
+      });
+      if (status === 401) {
+        showLoginView('Sesión expirada');
+        return;
+      }
+      if (status >= 200 && status < 300 && data?.ok !== false) {
+        showToast(data?.message || 'Listo');
+        await fetchState();
+      } else {
+        const errMsg = data?.error || 'Error al activar pantalla';
+        showToast(errMsg);
+        if (vStatus) vStatus.textContent = `Error: ${errMsg}`;
+      }
+    } finally {
+      if (btnVirtual) btnVirtual.disabled = false;
+    }
   });
   document.getElementById('btn-open-screen-view').addEventListener('click', openScreenOverlay);
   document.getElementById('btn-screen-close').addEventListener('click', (e) => {
@@ -508,10 +811,14 @@
 
   function renderState(state = {}) {
     const metrics = state.metrics || {};
+    latestMetricsState = metrics;
+    renderMonitorModal();
     const weather = state.weather;
     latestWeatherData = weather || latestWeatherData;
     const ping = state.ping || {};
     const zabbix = state.zabbix || {};
+    const controlOtt = state.controlOtt || {};
+    const gmail = state.gmail || {};
     const countdown = state.countdown || {};
     const reminders = state.reminders || [];
     const dockApps = state.dockApps || [];
@@ -521,7 +828,9 @@
     // Topbar alerts & weather pill
     const hasPingAlert = Boolean(ping.hasAnyAlert);
     const hasZabbixAlert = Boolean(zabbix.hasAlert);
-    topbarAlertEl.classList.toggle('hidden', !(hasPingAlert || hasZabbixAlert));
+    const hasOttAlert = Boolean(controlOtt.hasAlert);
+    const hasGmailAlert = Boolean(gmail.hasAlert);
+    topbarAlertEl.classList.toggle('hidden', !(hasPingAlert || hasZabbixAlert || hasOttAlert || hasGmailAlert));
 
     if (weather && weather.temp !== undefined && weather.temp !== null) {
       const tempRounded = Math.round(weather.temp);
@@ -569,12 +878,42 @@
       : (zabbix.configured ? 'Sin alertas' : 'Sin configurar');
     document.getElementById('summary-zabbix-sub').textContent = zabbix.lastError || (zabbix.connected ? 'Conectado' : 'En espera');
 
+    const ottCard = document.getElementById('summary-ott-card');
+    const ottBadge = document.getElementById('summary-ott-badge');
+    const ottFailures = controlOtt.failures || [];
+    if (ottCard && ottBadge) {
+      ottCard.classList.toggle('card-alert', hasOttAlert);
+      ottBadge.className = `status-dot ${hasOttAlert ? 'dot-alert' : (controlOtt.connected ? 'dot-ok' : 'dot-muted')}`;
+      document.getElementById('summary-ott-main').textContent = hasOttAlert
+        ? `${controlOtt.totalProblems || ottFailures.length} falla(s)`
+        : (controlOtt.enabled === false ? 'Desactivado' : 'Sin fallas');
+      document.getElementById('summary-ott-sub').textContent = controlOtt.lastError || (controlOtt.connected ? `${controlOtt.totalChannels || 0} señales` : 'En espera');
+    }
+
+    const gmailCard = document.getElementById('summary-gmail-card');
+    const gmailBadge = document.getElementById('summary-gmail-badge');
+    const gmailMessages = gmail.messages || [];
+    if (gmailCard && gmailBadge) {
+      gmailCard.classList.toggle('card-alert', hasGmailAlert);
+      gmailBadge.className = `status-dot ${hasGmailAlert ? 'dot-alert' : (gmail.connected ? 'dot-ok' : 'dot-muted')}`;
+      document.getElementById('summary-gmail-main').textContent = hasGmailAlert
+        ? `${gmail.unreadCount || gmailMessages.length} nuevo(s)`
+        : (gmail.configured ? 'Sin nuevos' : 'Sin vincular');
+      document.getElementById('summary-gmail-sub').textContent = gmail.lastError || gmail.email || 'En espera';
+    }
+
     // Monitors Tab badge
     const monTabBtn = tabNavEl.querySelector('[data-tab="monitores"]');
-    monTabBtn?.classList.toggle('tab-alert', hasPingAlert || hasZabbixAlert);
+    monTabBtn?.classList.toggle('tab-alert', hasPingAlert || hasZabbixAlert || hasOttAlert || hasGmailAlert);
 
     // Floating Liquid Glass Dock (Barra de Tareas con Iconos Reales + Efectos)
-    if (dockApps.length === 0) {
+    const dockEnabled = state.dockEnabled !== false;
+    if (dockWrapperEl) {
+      dockWrapperEl.classList.toggle('hidden', !dockEnabled);
+    }
+    if (!dockEnabled) {
+      floatingDockEl.innerHTML = '';
+    } else if (dockApps.length === 0) {
       floatingDockEl.innerHTML = '<div class="empty-state">Sin aplicaciones abiertas o fijadas</div>';
     } else {
       floatingDockEl.innerHTML = dockApps.map((app) => {
@@ -641,10 +980,45 @@
           </div>`;
         }).join('');
 
+    const btnZbxRestore = document.getElementById('btn-zbx-restore');
+    if (btnZbxRestore) {
+      const dc = Number(zabbix.dismissedCount) || 0;
+      btnZbxRestore.classList.toggle('hidden', dc <= 0);
+      btnZbxRestore.textContent = `Restaurar (${dc})`;
+    }
+
     const zabListEl = document.getElementById('zabbix-list');
     zabListEl.innerHTML = zabProblems.length === 0
       ? '<div class="empty-state">Sin problemas activos</div>'
-      : zabProblems.map((zp) => `<div class="monitor-item${Number(zp.severity) >= 4 ? ' item-alert' : ''}"><div class="monitor-top"><span>${esc(zp.severityLabel || 'Alarma')}</span><span>${esc(zp.host || '')}</span></div><div class="monitor-meta">${esc(zp.name || '')}</div></div>`).join('');
+      : zabProblems.map((zp) => `<div class="monitor-item${Number(zp.severity) >= 4 ? ' item-alert' : ''}"><div class="monitor-top"><span>${esc(zp.severityLabel || 'Alarma')}</span><span>${esc(zp.host || '')} <button type="button" class="mini-btn mini-btn-rose" data-zbx-dismiss="${esc(zp.eventid)}">×</button></span></div><div class="monitor-meta">${esc(zp.name || '')}</div></div>`).join('');
+
+    const btnOttRestore = document.getElementById('btn-ott-restore');
+    if (btnOttRestore) {
+      const dc = Number(controlOtt.dismissedCount) || 0;
+      btnOttRestore.classList.toggle('hidden', dc <= 0);
+      btnOttRestore.textContent = `Restaurar (${dc})`;
+    }
+
+    const ottListEl = document.getElementById('ott-list');
+    if (ottListEl) {
+      ottListEl.innerHTML = ottFailures.length === 0
+        ? '<div class="empty-state">Sin fallas activas</div>'
+        : ottFailures.map((f) => `<div class="monitor-item item-alert"><div class="monitor-top"><span>${esc((f.status || '').replace(/_/g, ' '))}</span><span><button type="button" class="mini-btn mini-btn-rose" data-ott-dismiss="${esc(f.incidentKey)}">×</button></span></div><div class="monitor-meta">${esc(f.name || '')}</div></div>`).join('');
+    }
+
+    const btnGmailRestore = document.getElementById('btn-gmail-restore');
+    if (btnGmailRestore) {
+      const dc = Number(gmail.dismissedCount) || 0;
+      btnGmailRestore.classList.toggle('hidden', dc <= 0);
+      btnGmailRestore.textContent = `Restaurar (${dc})`;
+    }
+
+    const gmailListEl = document.getElementById('gmail-list');
+    if (gmailListEl) {
+      gmailListEl.innerHTML = gmailMessages.length === 0
+        ? '<div class="empty-state">Sin correos nuevos</div>'
+        : gmailMessages.map((gm) => `<div class="monitor-item item-alert"><div class="monitor-top"><span>${esc(gm.from || '')}</span><span><button type="button" class="mini-btn mini-btn-rose" data-gmail-dismiss="${esc(gm.id)}">×</button></span></div><div class="monitor-meta">${esc(gm.subject || '')}</div></div>`).join('');
+    }
 
     // Virtual Screen controls & preview
     const btnVirtual = document.getElementById('btn-virtual-screen');
@@ -654,7 +1028,9 @@
       btnVirtual.textContent = 'Detener Pantalla';
       btnVirtual.className = 'deck-btn deck-btn-rose full-btn';
       btnOpenScreen.className = 'deck-btn deck-btn-emerald full-btn';
-      vStatus.textContent = `Activo (${vdisp.mirrorMain ? 'Espejo' : 'Extendido'} ${vdisp.resolution || '1024x600'})`;
+      vStatus.textContent = vdisp.note
+        ? `Activo (${vdisp.mirrorMain ? 'Espejo' : 'Extendido'} ${vdisp.resolution || '1024x600'}) · ${vdisp.note}`
+        : `Activo (${vdisp.mirrorMain ? 'Espejo' : 'Extendido'} ${vdisp.resolution || '1024x600'})`;
       previewBox.classList.remove('hidden');
       if (!streamActiveUrl) {
         streamActiveUrl = buildStreamUrl('p');
@@ -664,7 +1040,7 @@
       btnVirtual.textContent = 'Activar Pantalla';
       btnVirtual.className = 'deck-btn deck-btn-cyan full-btn';
       btnOpenScreen.className = 'deck-btn deck-btn-emerald full-btn hidden';
-      vStatus.textContent = 'Inactivo';
+      vStatus.textContent = vdisp.lastError ? `Error: ${vdisp.lastError}` : 'Inactivo';
       previewBox.classList.add('hidden');
       if (streamActiveUrl) {
         streamActiveUrl = '';
