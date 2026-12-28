@@ -89,11 +89,11 @@ function getBolsaConfigPath() {
 
 function loadBolsaConfig() {
   const defaults = {
-    host: 'creative.net.ar',
+    host: 'jabcontrol.duckdns.org',
     port: 22,
     username: 'debian',
     password: '',
-    remoteBasePath: '',
+    remoteBasePath: '/mnt/gdrive',
   };
   try {
     const cfgPath = getBolsaConfigPath();
@@ -114,7 +114,7 @@ function loadBolsaConfig() {
       port: Number(raw.port) || 22,
       username: raw.username || defaults.username,
       password,
-      remoteBasePath: raw.remoteBasePath || '',
+      remoteBasePath: raw.remoteBasePath || defaults.remoteBasePath,
     };
   } catch {
     return defaults;

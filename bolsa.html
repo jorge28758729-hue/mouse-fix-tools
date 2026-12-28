@@ -367,7 +367,7 @@
         <div class="field-grid">
           <div>
             <label class="label">Servidor (Host)</label>
-            <input class="input" id="cfg-host" style="width:100%;" placeholder="creative.net.ar" />
+            <input class="input" id="cfg-host" style="width:100%;" placeholder="jabcontrol.duckdns.org" />
           </div>
           <div>
             <label class="label">Puerto</label>
@@ -386,7 +386,7 @@
         </div>
         <div>
           <label class="label">Ruta de Google Drive en el servidor</label>
-          <input class="input" id="cfg-path" style="width:100%;" placeholder="/home/debian/gdrive" />
+          <input class="input" id="cfg-path" style="width:100%;" placeholder="/mnt/gdrive" />
         </div>
         <div class="row" style="margin-top:auto;justify-content:flex-end;">
           <button class="btn" id="btn-test-cloud">Probar conexión</button>
@@ -651,12 +651,12 @@
     // Settings panel
     document.getElementById('btn-settings').addEventListener('click', async () => {
       const cfg = await window.electronAPI.bolsaGetConfig();
-      document.getElementById('cfg-host').value = cfg.host || 'creative.net.ar';
+      document.getElementById('cfg-host').value = cfg.host || 'jabcontrol.duckdns.org';
       document.getElementById('cfg-port').value = cfg.port || 22;
       document.getElementById('cfg-user').value = cfg.username || 'debian';
       document.getElementById('cfg-pass').value = '';
       document.getElementById('cfg-pass').placeholder = cfg.hasPassword ? '(contraseña guardada)' : 'Ingresar contraseña';
-      document.getElementById('cfg-path').value = cfg.remoteBasePath || '';
+      document.getElementById('cfg-path').value = cfg.remoteBasePath || '/mnt/gdrive';
       settingsPanelEl.classList.add('active');
     });
 
