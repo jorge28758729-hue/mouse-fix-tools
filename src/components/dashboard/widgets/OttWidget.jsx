@@ -315,22 +315,24 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
 
           {/* Top-right compact video controls */}
           <div className="absolute top-2 right-2 flex items-center gap-1 z-10">
-            <button
-              type="button"
-              data-no-expand="true"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsMuted((m) => !m);
-              }}
-              title={isMuted ? 'Activar audio' : 'Silenciar audio'}
-              className={`p-1.5 rounded-xl backdrop-blur-md border text-white transition-colors cursor-pointer ${
-                isMuted
-                  ? 'bg-black/65 border-white/20 text-white/80 hover:text-white'
-                  : 'bg-sky-500/40 border-sky-300/50 text-white'
-              }`}
-            >
-              {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-            </button>
+            {playerMode === 'web' && (
+              <button
+                type="button"
+                data-no-expand="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsMuted((m) => !m);
+                }}
+                title={isMuted ? 'Activar audio' : 'Silenciar audio'}
+                className={`p-1.5 rounded-xl backdrop-blur-md border text-white transition-colors cursor-pointer ${
+                  isMuted
+                    ? 'bg-black/65 border-white/20 text-white/80 hover:text-white'
+                    : 'bg-sky-500/40 border-sky-300/50 text-white'
+                }`}
+              >
+                {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              </button>
+            )}
             <button
               type="button"
               data-no-expand="true"
@@ -435,18 +437,20 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setIsMuted((m) => !m)}
-            className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-              isMuted
-                ? 'bg-white/5 hover:bg-white/10 border-white/10 text-white/80'
-                : 'bg-sky-500/20 border-sky-400/45 text-sky-100'
-            }`}
-          >
-            {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-            <span>{isMuted ? 'Sin audio' : 'Audio activo'}</span>
-          </button>
+          {playerMode === 'web' && (
+            <button
+              type="button"
+              onClick={() => setIsMuted((m) => !m)}
+              className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                isMuted
+                  ? 'bg-white/5 hover:bg-white/10 border-white/10 text-white/80'
+                  : 'bg-sky-500/20 border-sky-400/45 text-sky-100'
+              }`}
+            >
+              {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              <span>{isMuted ? 'Sin audio' : 'Audio activo'}</span>
+            </button>
+          )}
 
           <button
             type="button"
