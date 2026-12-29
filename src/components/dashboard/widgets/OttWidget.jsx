@@ -1,0 +1,465 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Tv,
+  AlertTriangle,
+  CheckCircle2,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  X,
+  ChevronDown,
+  ChevronUp,
+  PlugZap,
+  Save,
+  ExternalLink,
+  WifiOff,
+} from 'lucide-react';
+
+function getIncidentStyle(status) {
+  const s = String(status || '');
+  const isCrit = s === 'SIN_BITRATE' || s.startsWith('CHECK_FAILED');
+  if (isCrit) {
+    return {
+      card: 'bg-rose-500/15 border-rose-500/45 text-rose-100',
+      badge: 'bg-rose-500/25 border-rose-400/50 text-rose-200',
+      dot: 'bg-rose-400',
+    };
+  }
+  return {
+    card: 'bg-amber-500/12 border-amber-400/35 text-amber-100',
+    badge: 'bg-amber-500/20 border-amber-400/45 text-amber-200',
+    dot: 'bg-amber-400',
+  };
+}
+
+export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
+  const [ottState, setOttState] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [showConfig, setShowConfig] = useState(false);
+  const [config, setConfig] = useState({
+    enabled: true,
+    url: '',
+    pollIntervalSec: 15,
+    allowInsecureTls: true,
+    soundEnabled: true,
+  });
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState(null);
+
+  const loadConfig = useCallback(async () => {
+    try {
+      const cfg = await window.electronAPI?.getControlOttConfig?.();
+      if (cfg) {
+        setConfig({
+          enabled: cfg.enabled !== false,
+          url: cfg.url || '',
+          pollIntervalSec: cfg.pollIntervalSec || 15,
+          allowInsecureTls: cfg.allowInsecureTls !== false,
+          soundEnabled: cfg.soundEnabled !== false,
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    window.electronAPI?.getControlOttState?.().then((state) => {
+      if (active && state) setOttState(state);
+    }).catch(() => {});
+
+    const off = window.electronAPI?.onControlOttUpdate?.((state) => {
+      if (active && state) setOttState(state);
+    });
+
+    if (isFullscreen) {
+      loadConfig();
+    }
+
+    return () => {
+      active = false;
+      off?.();
+    };
+  }, [isFullscreen, loadConfig]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const next = await window.electronAPI?.refreshControlOtt?.();
+      if (next) setOttState(next);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleRestore = async () => {
+    const next = await window.electronAPI?.restoreControlOttProblems?.();
+    if (next) setOttState(next);
+  };
+
+  const handleDismiss = async (incidentKey) => {
+    const next = await window.electronAPI?.dismissControlOttProblem?.(incidentKey);
+    if (next) setOttState(next);
+  };
+
+  const handleTestConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await window.electronAPI?.testControlOttConnection?.({
+        url: config.url,
+        allowInsecureTls: config.allowInsecureTls,
+      });
+      setTestResult(res || { ok: false, error: 'Sin respuesta' });
+    } catch (err) {
+      setTestResult({ ok: false, error: err?.message || 'Error al probar conexión' });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSaveConfig = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setTestResult(null);
+    try {
+      const nextState = await window.electronAPI?.saveControlOttConfig?.({
+        enabled: config.enabled,
+        url: config.url,
+        pollIntervalSec: Number(config.pollIntervalSec) || 15,
+        allowInsecureTls: config.allowInsecureTls,
+        soundEnabled: config.soundEnabled,
+      });
+      if (nextState) setOttState(nextState);
+      onUpdateConfig?.({ url: config.url, enabled: config.enabled });
+      await loadConfig();
+      setShowConfig(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const failures = ottState?.failures || [];
+  const totalProblems = ottState?.totalProblems ?? failures.length;
+  const totalChannels = ottState?.totalChannels ?? 0;
+
+  const statusLabel =
+    ottState?.enabled === false
+      ? 'Desactivado'
+      : ottState?.lastError
+      ? 'Error de conexión'
+      : ottState?.connected
+      ? `${totalChannels} señales`
+      : 'Conectando...';
+
+  if (!isFullscreen) {
+    const topIncidents = failures.slice(0, 3);
+    return (
+      <div className="h-full flex flex-col justify-between gap-2 min-h-0">
+        <div className="flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                ottState?.enabled === false
+                  ? 'bg-white/30'
+                  : ottState?.lastError
+                  ? 'bg-amber-400'
+                  : ottState?.connected
+                  ? 'bg-emerald-400'
+                  : 'bg-white/30 animate-pulse'
+              }`}
+            />
+            <span className="text-[11px] text-white/70 truncate">{statusLabel}</span>
+          </div>
+
+          <span
+            className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${
+              totalProblems > 0
+                ? 'bg-rose-500/20 border-rose-500/45 text-rose-200'
+                : ottState?.connected
+                ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                : 'bg-white/5 border-white/10 text-white/50'
+            }`}
+          >
+            {totalProblems} {totalProblems === 1 ? 'falla' : 'fallas'}
+          </span>
+        </div>
+
+        <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-hidden">
+          {ottState?.lastError && topIncidents.length === 0 ? (
+            <div className="flex-1 flex items-center gap-2 text-[11px] text-amber-200/85 bg-amber-500/10 border border-amber-400/25 rounded-xl px-2.5 py-2">
+              <WifiOff className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+              <span className="line-clamp-2">{ottState.lastError}</span>
+            </div>
+          ) : topIncidents.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center gap-1.5 text-[11px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-400/20 rounded-xl px-3">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Todas las señales operativas</span>
+            </div>
+          ) : (
+            topIncidents.map((f) => {
+              const style = getIncidentStyle(f.status);
+              return (
+                <div
+                  key={f.incidentKey}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 min-w-0"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${style.dot}`} />
+                    <span className="text-[11px] font-medium text-white/90 truncate">
+                      {f.name}
+                    </span>
+                  </div>
+                  <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase shrink-0 ${style.badge}`}>
+                    {String(f.status || 'FALLA').replace(/_/g, ' ')}
+                  </span>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full flex flex-col gap-4 overflow-y-auto no-scrollbar p-1">
+      {/* Status & Actions Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white/5 border border-white/10 rounded-2xl p-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className={`w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 ${
+              totalProblems > 0
+                ? 'bg-rose-500/20 border-rose-500/45 text-rose-200'
+                : ottState?.connected
+                ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                : 'bg-white/5 border-white/10 text-white/50'
+            }`}
+          >
+            {totalProblems > 0 ? (
+              <AlertTriangle className="w-5 h-5" />
+            ) : (
+              <Tv className="w-5 h-5" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold text-white">
+                {ottState?.enabled === false
+                  ? 'Control OTT desactivado'
+                  : totalProblems > 0
+                  ? `${totalProblems} falla(s) activa(s)`
+                  : ottState?.lastError
+                  ? 'Error de conexión'
+                  : `Todo operativo (${totalChannels} señales)`}
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/5 border border-white/10 text-white/60">
+                {statusLabel}
+              </span>
+            </div>
+            {ottState?.lastError && (
+              <p className="text-xs text-amber-300 mt-0.5 truncate">{ottState.lastError}</p>
+            )}
+            {ottState?.lastUpdated && !ottState?.lastError && (
+              <p className="text-[11px] text-white/45 mt-0.5">
+                Última actualización: {new Date(ottState.lastUpdated).toLocaleTimeString()}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {ottState?.dismissedCount > 0 && (
+            <button
+              type="button"
+              onClick={handleRestore}
+              className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-white/80 flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Restaurar ({ottState.dismissedCount})</span>
+            </button>
+          )}
+          {ottState?.url && (
+            <button
+              type="button"
+              onClick={() => window.electronAPI?.openExternalUrl?.(ottState.url)}
+              title="Abrir Control OTT en el navegador"
+              className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/80 transition-colors cursor-pointer"
+            >
+              <ExternalLink className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={refreshing}
+            className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>Actualizar</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowConfig((v) => !v)}
+            className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+              showConfig
+                ? 'bg-electric-indigo/20 border-electric-indigo/50 text-white'
+                : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/85'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>Configuración</span>
+            {showConfig ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible Configuration & Test Panel */}
+      {showConfig && (
+        <form
+          onSubmit={handleSaveConfig}
+          className="bg-white/5 border border-white/10 rounded-2xl p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-white/70">
+              Configuración de Control OTT
+            </h4>
+            <label className="flex items-center gap-2 text-xs text-white/80 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.enabled}
+                onChange={(e) => setConfig((c) => ({ ...c, enabled: e.target.checked }))}
+                className="accent-electric-indigo rounded"
+              />
+              <span>Habilitado</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="md:col-span-2">
+              <label className="block text-[11px] text-white/55 mb-1">URL del endpoint Control OTT</label>
+              <input
+                type="text"
+                value={config.url}
+                onChange={(e) => setConfig((c) => ({ ...c, url: e.target.value }))}
+                placeholder="https://10.100.22.124:8080/api/channels"
+                className="w-full bg-black/30 border border-white/10 focus:border-electric-indigo/60 rounded-xl px-3 py-2 text-xs text-white outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-white/55 mb-1">Intervalo (seg)</label>
+              <input
+                type="number"
+                min={3}
+                value={config.pollIntervalSec}
+                onChange={(e) => setConfig((c) => ({ ...c, pollIntervalSec: e.target.value }))}
+                className="w-full bg-black/30 border border-white/10 focus:border-electric-indigo/60 rounded-xl px-3 py-2 text-xs text-white outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="flex items-center gap-2 text-xs text-white/70 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.allowInsecureTls}
+                  onChange={(e) => setConfig((c) => ({ ...c, allowInsecureTls: e.target.checked }))}
+                  className="accent-electric-indigo rounded"
+                />
+                <span>Permitir TLS autofirmado</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-white/70 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.soundEnabled}
+                  onChange={(e) => setConfig((c) => ({ ...c, soundEnabled: e.target.checked }))}
+                  className="accent-electric-indigo rounded"
+                />
+                <span>Alerta sonora</span>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleTestConnection}
+                disabled={testing}
+                className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-white/85 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <PlugZap className="w-3.5 h-3.5" />
+                <span>{testing ? 'Probando...' : 'Probar conexión'}</span>
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-1.5 rounded-xl bg-electric-indigo hover:bg-electric-indigo/90 text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? 'Guardando...' : 'Guardar'}</span>
+              </button>
+            </div>
+          </div>
+
+          {testResult && (
+            <div
+              className={`rounded-xl px-3 py-2 text-xs border ${
+                testResult.ok
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+              }`}
+            >
+              {testResult.ok
+                ? `Conexión exitosa · ${testResult.totalChannels ?? 0} canales (${testResult.totalProblems ?? 0} fallas).`
+                : `Error: ${testResult.error || 'No se pudo conectar'}`}
+            </div>
+          )}
+        </form>
+      )}
+
+      {/* Full Incidents List */}
+      <div className="space-y-2">
+        {failures.length === 0 ? (
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-8 text-center text-xs text-white/55">
+            No hay incidentes activos en los canales monitoreados.
+          </div>
+        ) : (
+          failures.map((f) => {
+            const style = getIncidentStyle(f.status);
+            return (
+              <div
+                key={f.incidentKey}
+                className={`border rounded-2xl p-3.5 flex items-start justify-between gap-3 ${style.card}`}
+              >
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wider ${style.badge}`}>
+                      {String(f.status || 'FALLA').replace(/_/g, ' ')}
+                    </span>
+                    {f.lastCheck && (
+                      <span className="text-[11px] font-mono text-white/55">
+                        Último check: {new Date(f.lastCheck * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-sm font-medium text-white leading-snug">{f.name}</div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleDismiss(f.incidentKey)}
+                  title="Descartar incidente"
+                  className="p-1.5 rounded-lg bg-black/25 hover:bg-black/45 text-white/65 hover:text-white transition-colors shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}

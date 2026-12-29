@@ -1,54 +1,38 @@
-import { createElement } from 'react';
-import { getWidgetMeta } from '../widgetRegistry';
+import React from 'react';
+import WeatherWidget from './WeatherWidget';
+import ClockWidgetCard from './ClockWidgetCard';
+import SystemWidget from './SystemWidget';
+import ZabbixWidget from './ZabbixWidget';
+import OttWidget from './OttWidget';
+import PingWidget from './PingWidget';
+import GmailWidget from './GmailWidget';
+import TendederoWidget from './TendederoWidget';
+import BolsaWidget from './BolsaWidget';
+import WifiWidget from './WifiWidget';
+import RemoteWidget from './RemoteWidget';
 
-export function renderWidgetContent({ widget, isFullscreen }) {
-  const meta = getWidgetMeta(widget.type);
-  const Icon = meta?.icon;
-  const accentColor = meta?.accentColor || '#6366f1';
+const WIDGET_COMPONENTS = {
+  weather: WeatherWidget,
+  clock: ClockWidgetCard,
+  system: SystemWidget,
+  zabbix: ZabbixWidget,
+  ott: OttWidget,
+  ping: PingWidget,
+  gmail: GmailWidget,
+  tendedero: TendederoWidget,
+  bolsa: BolsaWidget,
+  wifi: WifiWidget,
+  remote: RemoteWidget,
+};
 
-  if (isFullscreen) {
-    return createElement(
+export function renderWidgetContent(widget, { isFullscreen = false, onUpdateConfig } = {}) {
+  const Component = WIDGET_COMPONENTS[widget?.type];
+  if (!Component) {
+    return React.createElement(
       'div',
-      { className: 'h-full flex flex-col items-center justify-center text-center p-8' },
-      createElement(
-        'div',
-        {
-          className: 'w-16 h-16 rounded-2xl flex items-center justify-center mb-4 border border-white/10',
-          style: { backgroundColor: `${accentColor}20`, color: accentColor },
-        },
-        Icon ? createElement(Icon, { className: 'w-8 h-8' }) : null
-      ),
-      createElement(
-        'h2',
-        { className: 'text-2xl font-semibold text-white mb-2' },
-        meta?.title || widget.type
-      ),
-      createElement(
-        'p',
-        { className: 'text-sm text-white/60 max-w-md' },
-        meta?.description || 'Vista detallada del módulo.'
-      ),
-      createElement(
-        'div',
-        { className: 'mt-6 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs text-white/50' },
-        `ID: ${widget.id} · ${widget.colSpan}×${widget.rowSpan}`
-      )
+      { className: 'flex h-full items-center justify-center text-xs text-white/40' },
+      `Widget desconocido: ${widget?.type || 'N/A'}`
     );
   }
-
-  return createElement(
-    'div',
-    { className: 'h-full flex flex-col justify-between' },
-    createElement(
-      'p',
-      { className: 'text-xs text-white/60 line-clamp-3' },
-      meta?.description || 'Módulo del dashboard'
-    ),
-    createElement(
-      'div',
-      { className: 'flex items-center justify-between text-[11px] text-white/40 pt-2 border-t border-white/5' },
-      createElement('span', null, widget.config?.city ? widget.config.city : 'Click para expandir'),
-      createElement('span', null, `${widget.colSpan}×${widget.rowSpan}`)
-    )
-  );
+  return React.createElement(Component, { widget, isFullscreen, onUpdateConfig });
 }

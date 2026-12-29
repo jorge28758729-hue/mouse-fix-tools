@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { 
   MousePointer2, Settings2, Plus, Trash2, Settings, Monitor, Zap, Cpu, Check, X,
   Keyboard, AppWindow, Globe, ArrowLeft, ArrowRight, XCircle, Search, MousePointerClick,
-  Camera, Activity, AlertTriangle, Layers, BatteryCharging, Film, Hand
+  Camera, Activity, AlertTriangle, Layers, BatteryCharging, Film, Hand, LayoutDashboard
 } from 'lucide-react';
 import WallpaperTab from './components/WallpaperTab';
 import FloatingBarTab from './components/FloatingBarTab';
@@ -398,6 +398,14 @@ const App = () => {
             Barra Flotante
           </button>
         </div>
+        <button
+          onClick={() => window.electronAPI?.openDashboard?.()}
+          className="px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-200 border border-indigo-400/30 cursor-pointer"
+          title="Abrir ventana de Centro de Control para segundo monitor"
+        >
+          <LayoutDashboard size={14} />
+          Dashboard Monitor 2
+        </button>
       </div>
 
       {activeSection === 'wallpaper' ? (

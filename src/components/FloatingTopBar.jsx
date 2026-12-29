@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, ShoppingBag, AppWindow, Activity, Settings, Tv, Mail } from 'lucide-react';
+import { Cpu, HardDrive, Wifi, BatteryCharging, Camera, ShoppingBag, AppWindow, Activity, Settings, Tv, Mail, LayoutDashboard } from 'lucide-react';
 import ClockWidget from './ClockWidget';
 
 const HOVER_VARIANTS = {
@@ -718,6 +718,18 @@ export default function FloatingTopBar() {
                 {bolsaCount}
               </span>
             )}
+          </motion.button>
+
+          {/* Open Second-Monitor Dashboard */}
+          <motion.button
+            whileHover={hoverAnim}
+            animate={getClickAnimate('dashboard')}
+            onMouseEnter={(e) => showLabel(e, 'Centro de Control (Monitor 2)')}
+            onMouseLeave={hideLabel}
+            onClick={(e) => triggerClickAnim('dashboard', e, () => window.electronAPI?.openDashboard?.())}
+            className="w-10 h-10 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-400/30 flex items-center justify-center text-indigo-300 hover:text-white shrink-0 cursor-pointer"
+          >
+            <LayoutDashboard size={15} />
           </motion.button>
 
           {/* Open MOUSE FIX Control Panel */}
