@@ -227,21 +227,21 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
     const isSnow = cond.includes('❄') || cond.includes('nieve');
     const isCloudy = cond.includes('☁') || cond.includes('nublado') || cond.includes('niebla');
 
-    // Time of day base palette
-    let base = 'from-sky-400/25 via-indigo-400/15 to-cyan-300/20'; // Tarde (12-17)
+    // Time of day base palette (richer sky tones for full card)
+    let base = 'from-sky-400/40 via-cyan-400/25 to-indigo-400/30'; // Tarde (12-17)
     if (h >= 6 && h < 12) {
-      base = 'from-amber-300/25 via-sky-300/20 to-rose-200/15'; // Mañana
+      base = 'from-amber-400/40 via-sky-300/25 to-rose-300/20'; // Mañana
     } else if (h >= 18 && h < 21) {
-      base = 'from-rose-400/25 via-purple-400/20 to-amber-300/15'; // Atardecer
+      base = 'from-rose-500/40 via-amber-400/25 to-purple-500/35'; // Atardecer
     } else if (h >= 21 || h < 6) {
-      base = 'from-indigo-950/65 via-slate-900/55 to-purple-950/60'; // Noche
+      base = 'from-indigo-950/90 via-slate-900/85 to-purple-950/85'; // Noche
     }
 
     // Weather condition tint
-    if (isStorm) return 'from-slate-800/70 via-indigo-900/55 to-amber-500/20';
-    if (isRain) return 'from-slate-700/55 via-sky-800/40 to-indigo-900/50';
-    if (isSnow) return 'from-sky-200/25 via-slate-300/20 to-indigo-300/20';
-    if (isCloudy) return `${base} brightness-90 saturate-75`;
+    if (isStorm) return 'from-slate-800/85 via-indigo-900/75 to-amber-500/30';
+    if (isRain) return 'from-slate-700/75 via-sky-800/60 to-indigo-900/70';
+    if (isSnow) return 'from-sky-200/35 via-slate-300/25 to-indigo-300/30';
+    if (isCloudy) return `${base} saturate-75 brightness-90`;
     return base;
   }, [timeParts.timeShort, current.emoji, current.label]);
 
@@ -322,7 +322,7 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
     const compactHours = remainingHours.slice(0, 8);
     const compactDays = days.slice(0, 5);
     return (
-      <div className="relative h-full flex flex-col justify-between gap-1.5 overflow-hidden">
+      <div className={`relative h-full flex flex-col justify-between gap-1.5 overflow-hidden rounded-2xl p-2 bg-gradient-to-br ${dynamicBg} border border-white/15 transition-all duration-700`}>
         {selectorOpen && renderCityDropdown(true)}
 
         <div className="flex items-center justify-between gap-2 shrink-0">
@@ -356,7 +356,7 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
         ) : (
           <div className="flex-1 min-h-0 flex flex-col justify-between gap-1.5 overflow-y-auto no-scrollbar">
             {/* Current Hero (compact) */}
-            <div className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-gradient-to-br ${dynamicBg} border border-white/15 shrink-0 transition-all duration-700`}>
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-black/20 border border-white/15 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <WeatherAnimatedIcon emoji={current.emoji} label={current.label} size={30} />
                 <div className="min-w-0 flex items-baseline gap-1.5">
