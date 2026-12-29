@@ -217,4 +217,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('countdown-update', subscription);
     return () => ipcRenderer.removeListener('countdown-update', subscription);
   },
+  openDashboard: () => ipcRenderer.send('dashboard-open'),
+  hideDashboard: () => ipcRenderer.send('dashboard-hide'),
+  minimizeDashboard: () => ipcRenderer.send('dashboard-minimize'),
+  toggleMaximizeDashboard: () => ipcRenderer.send('dashboard-toggle-maximize'),
+  moveDashboardToOtherMonitor: () => ipcRenderer.invoke('dashboard-move-to-display'),
+  getDashboardConfig: () => ipcRenderer.invoke('dashboard-get-config'),
+  saveDashboardConfig: (partial) => ipcRenderer.invoke('dashboard-save-config', partial),
+  searchWeatherCities: (query) => ipcRenderer.invoke('weather-search-cities', query),
+  getWeatherForCity: (payload) => ipcRenderer.invoke('weather-get-city', payload),
+  onDashboardMaximized: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('dashboard-maximized', subscription);
+    return () => ipcRenderer.removeListener('dashboard-maximized', subscription);
+  },
 });

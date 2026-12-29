@@ -9,6 +9,7 @@ const { createBolsaStore } = require('./lib/bolsa-store');
 const { createBolsaCloudService } = require('./lib/bolsa-cloud');
 const { createBolsaLanService } = require('./lib/bolsa-lan');
 const { createWeatherService } = require('./lib/weather-service');
+const { createDashboardStore } = require('./lib/dashboard-store');
 const { createPingManager } = require('./lib/ping-monitor');
 const { createRemoteServer } = require('./lib/remote-server');
 const { createWindowsActions } = require('./lib/windows-actions');
@@ -34,6 +35,7 @@ let bolsaWindow = null;
 let bolsaNotifyWindow = null;
 let floatingBarWindow = null;
 let weatherWindow = null;
+let dashboardWindow = null;
 let tooltipWindow = null;
 let previewWindow = null;
 let previewRequestSeq = 0;
@@ -204,6 +206,13 @@ const bolsaLan = createBolsaLanService({
   },
 });
 const weatherService = createWeatherService();
+const dashboardStore = createDashboardStore(path.join(app.getPath('userData'), 'dashboard-config.json'));
+
+function sendToDashboard(channel, payload) {
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+    dashboardWindow.webContents.send(channel, payload);
+  }
+}
 const pingMonitor = createPingManager({
   onUpdate: (pingState) => {
     if (popoverWindow && !popoverWindow.isDestroyed()) {
@@ -212,6 +221,7 @@ const pingMonitor = createPingManager({
     if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
       floatingBarWindow.webContents.send('ping-update', pingState);
     }
+    sendToDashboard('ping-update', pingState);
   },
 });
 const windowsActions = createWindowsActions();
@@ -226,6 +236,7 @@ const zabbixService = createZabbixService({
     if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
       floatingBarWindow.webContents.send('zabbix-update', zState);
     }
+    sendToDashboard('zabbix-update', zState);
   },
 });
 const controlOttService = createControlOttService({
@@ -236,6 +247,7 @@ const controlOttService = createControlOttService({
     if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
       floatingBarWindow.webContents.send('control-ott-update', ottState);
     }
+    sendToDashboard('control-ott-update', ottState);
   },
 });
 const gmailService = createGmailService({
@@ -246,6 +258,7 @@ const gmailService = createGmailService({
     if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
       floatingBarWindow.webContents.send('gmail-update', gState);
     }
+    sendToDashboard('gmail-update', gState);
   },
 });
 let wallpaperStatus = { status: 'stopped', reason: 'manual', message: '' };
@@ -985,8 +998,9 @@ function startMetricsLoop() {
   const tick = async () => {
     const barVisible = floatingBarWindow && !floatingBarWindow.isDestroyed() && floatingBarWindow.isVisible();
     const popVisible = popoverWindow && !popoverWindow.isDestroyed() && popoverWindow.isVisible();
+    const dashVisible = dashboardWindow && !dashboardWindow.isDestroyed() && dashboardWindow.isVisible();
     const webRunning = Boolean(remoteServer && remoteServer.getStatus && remoteServer.getStatus().running);
-    if (!barVisible && !popVisible && !webRunning) return;
+    if (!barVisible && !popVisible && !dashVisible && !webRunning) return;
     try {
       const m = await metricsCollector.collect();
       latestMetrics = m;
@@ -1007,6 +1021,12 @@ function startMetricsLoop() {
       }
       if (barVisible) {
         floatingBarWindow.webContents.send('metrics-update', {
+          latest: latestMetrics,
+          history: networkHistory,
+        });
+      }
+      if (dashVisible) {
+        dashboardWindow.webContents.send('metrics-update', {
           latest: latestMetrics,
           history: networkHistory,
         });
@@ -1383,6 +1403,7 @@ function emitTendederoUpdate() {
   if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
     floatingBarWindow.webContents.send('tendedero-updated', tendederoStore.listCaptures());
   }
+  sendToDashboard('tendedero-updated', tendederoStore.listCaptures());
 }
 
 function startTendederoWatcher() {
@@ -1536,6 +1557,7 @@ function emitBolsaUpdate() {
   if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
     floatingBarWindow.webContents.send('bolsa-updated', items);
   }
+  sendToDashboard('bolsa-updated', items);
 }
 
 function showBolsaNotifyWindow(offer) {
@@ -1641,6 +1663,10 @@ app.on('before-quit', () => {
   if (bolsaNotifyWindow && !bolsaNotifyWindow.isDestroyed()) {
     bolsaNotifyWindow.destroy();
     bolsaNotifyWindow = null;
+  }
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+    dashboardWindow.destroy();
+    dashboardWindow = null;
   }
   bolsaLan.stop().catch(() => {});
   stopWallpaperWindow();
@@ -2665,8 +2691,161 @@ ipcMain.handle('weather-get', async (event, force = false) => {
   if (data && floatingBarWindow && !floatingBarWindow.isDestroyed()) {
     floatingBarWindow.webContents.send('weather-update', data);
   }
+  if (data) sendToDashboard('weather-update', data);
   return data;
 });
+
+function createDashboardWindow() {
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+    return dashboardWindow;
+  }
+
+  const cfg = dashboardStore.getConfig();
+  const savedBounds = cfg.bounds;
+  let winBounds;
+  if (savedBounds) {
+    winBounds = {
+      x: savedBounds.x,
+      y: savedBounds.y,
+      width: savedBounds.width,
+      height: savedBounds.height,
+    };
+  } else {
+    const primary = screen.getPrimaryDisplay();
+    const secondary = screen.getAllDisplays().find((d) => d.id !== primary.id);
+    const wa = (secondary || primary).workArea;
+    const width = Math.min(1200, wa.width);
+    const height = Math.min(800, wa.height);
+    winBounds = {
+      x: wa.x + Math.round((wa.width - width) / 2),
+      y: wa.y + Math.round((wa.height - height) / 2),
+      width,
+      height,
+    };
+  }
+
+  dashboardWindow = new BrowserWindow({
+    ...winBounds,
+    minWidth: 720,
+    minHeight: 520,
+    show: false,
+    frame: false,
+    backgroundColor: '#09090d',
+    title: 'MOUSE FIX — Dashboard',
+    icon: path.join(__dirname, 'mousefix.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: false,
+    },
+  });
+
+  loadAppPage(dashboardWindow, '/dashboard');
+
+  let saveBoundsTimer = null;
+  const scheduleSaveBounds = () => {
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => {
+      saveBoundsTimer = null;
+      if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
+      const isMaximized = dashboardWindow.isMaximized();
+      const b = isMaximized ? dashboardWindow.getNormalBounds() : dashboardWindow.getBounds();
+      dashboardStore.saveConfig({
+        bounds: { x: b.x, y: b.y, width: b.width, height: b.height, isMaximized },
+      });
+    }, 300);
+  };
+
+  dashboardWindow.once('ready-to-show', () => {
+    if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
+    if (savedBounds && savedBounds.isMaximized) {
+      dashboardWindow.maximize();
+    }
+    dashboardWindow.show();
+    dashboardWindow.focus();
+    dashboardWindow.webContents.send('dashboard-maximized', dashboardWindow.isMaximized());
+  });
+
+  dashboardWindow.on('move', scheduleSaveBounds);
+  dashboardWindow.on('resize', scheduleSaveBounds);
+  dashboardWindow.on('maximize', () => {
+    if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+      dashboardWindow.webContents.send('dashboard-maximized', true);
+    }
+    scheduleSaveBounds();
+  });
+  dashboardWindow.on('unmaximize', () => {
+    if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+      dashboardWindow.webContents.send('dashboard-maximized', false);
+    }
+    scheduleSaveBounds();
+  });
+
+  dashboardWindow.on('closed', () => {
+    if (saveBoundsTimer) {
+      clearTimeout(saveBoundsTimer);
+      saveBoundsTimer = null;
+    }
+    dashboardWindow = null;
+  });
+
+  return dashboardWindow;
+}
+
+function openDashboardWindow() {
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+    if (dashboardWindow.isMinimized()) dashboardWindow.restore();
+    dashboardWindow.show();
+    dashboardWindow.focus();
+    return dashboardWindow;
+  }
+  return createDashboardWindow();
+}
+
+ipcMain.on('dashboard-open', () => openDashboardWindow());
+ipcMain.on('dashboard-hide', () => {
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+    dashboardWindow.close();
+  }
+});
+ipcMain.on('dashboard-minimize', () => {
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+    dashboardWindow.minimize();
+  }
+});
+ipcMain.on('dashboard-toggle-maximize', () => {
+  if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
+  if (dashboardWindow.isMaximized()) {
+    dashboardWindow.unmaximize();
+  } else {
+    dashboardWindow.maximize();
+  }
+});
+ipcMain.handle('dashboard-move-to-display', () => {
+  const displays = screen.getAllDisplays();
+  const displayCount = displays.length;
+  if (!dashboardWindow || dashboardWindow.isDestroyed() || displayCount <= 1) {
+    return { moved: false, displayCount };
+  }
+  const currentDisplay = screen.getDisplayMatching(dashboardWindow.getBounds());
+  const currentIdx = displays.findIndex((d) => d.id === currentDisplay.id);
+  const nextDisplay = displays[(currentIdx + 1) % displayCount];
+  if (!nextDisplay) {
+    return { moved: false, displayCount };
+  }
+  if (dashboardWindow.isMaximized()) {
+    dashboardWindow.unmaximize();
+  }
+  const wa = nextDisplay.workArea;
+  dashboardWindow.setBounds({ x: wa.x, y: wa.y, width: wa.width, height: wa.height });
+  dashboardWindow.maximize();
+  return { moved: true, displayCount };
+});
+ipcMain.handle('dashboard-get-config', () => dashboardStore.getConfig());
+ipcMain.handle('dashboard-save-config', (e, partial) => dashboardStore.saveConfig(partial));
+ipcMain.handle('weather-search-cities', (e, query) => weatherService.searchCities(query));
+ipcMain.handle('weather-get-city', (e, payload) => weatherService.getWeatherForCity(payload));
 
 ipcMain.on('weather-open-popover', async () => {
   const win = createWeatherWindow();
@@ -2718,6 +2897,7 @@ function emitReminders(list) {
   if (weatherWindow && !weatherWindow.isDestroyed()) {
     weatherWindow.webContents.send('reminders-update', list);
   }
+  sendToDashboard('reminders-update', list);
 }
 
 function getCountdownSnapshot() {
@@ -2729,9 +2909,11 @@ function getCountdownSnapshot() {
 }
 
 function emitCountdown() {
+  const snapshot = getCountdownSnapshot();
   if (weatherWindow && !weatherWindow.isDestroyed()) {
-    weatherWindow.webContents.send('countdown-update', getCountdownSnapshot());
+    weatherWindow.webContents.send('countdown-update', snapshot);
   }
+  sendToDashboard('countdown-update', snapshot);
 }
 
 function escapeHtml(str) {
