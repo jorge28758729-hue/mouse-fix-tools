@@ -199,6 +199,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   dismissWilreaderAlarm: (alarmKey) => ipcRenderer.invoke('wilreader-dismiss', alarmKey),
   restoreWilreaderAlarms: () => ipcRenderer.invoke('wilreader-restore'),
   getWilreaderHistory: (period) => ipcRenderer.invoke('wilreader-get-history', period),
+  getWilreaderStreamHistory: (streamId) => ipcRenderer.invoke('wilreader-get-stream-history', streamId),
   toggleWilreaderStreamAlarms: (streamId) => ipcRenderer.invoke('wilreader-toggle-stream-alarms', streamId),
   captureWilreaderVideo: (streamId) => ipcRenderer.invoke('wilreader-capture-favorite-video', streamId),
   onWilreaderUpdate: (callback) => {

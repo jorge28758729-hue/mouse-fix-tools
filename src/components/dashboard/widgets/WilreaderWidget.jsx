@@ -68,15 +68,38 @@ function matchesFilter(alarm, filterId) {
   return true;
 }
 
-function formatBitrateMbps(kbps) {
-  const n = Number(kbps);
+function formatBitrateMbps(mbps) {
+  const n = Number(mbps);
   if (!Number.isFinite(n) || n < 0) return '--';
-  if (n >= 1000) return `${(n / 1000).toFixed(2)} Mbps`;
-  return `${Math.round(n)} kbps`;
+  return `${n.toFixed(2)} Mbps`;
+}
+
+function MiniAreaChart({ values = [], stroke = '#fb7185', fill = 'rgba(251,113,133,0.22)', minFloor = 1 }) {
+  const pts = values.length >= 2 ? values : [0, 0];
+  const w = 220;
+  const h = 34;
+  let max = minFloor;
+  for (const v of pts) {
+    if (v > max) max = v;
+  }
+  const coords = pts.map((v, i) => {
+    const x = (i / (pts.length - 1)) * w;
+    const y = h - (Math.max(0, v) / max) * (h - 6) - 3;
+    return [x, y];
+  });
+  const line = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const area = `${line} L${w},${h} L0,${h} Z`;
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="w-full h-7 overflow-visible">
+      <path d={area} fill={fill} />
+      <path d={line} fill="none" stroke={stroke} strokeWidth="1.8" />
+    </svg>
+  );
 }
 
 function FavoriteTelemetryCard({ favorites = [], compact = false }) {
   const [index, setIndex] = useState(0);
+  const [streamHist, setStreamHist] = useState([]);
 
   const safeIdx = favorites.length > 0 ? index % favorites.length : 0;
   const fav = favorites[safeIdx] || null;
@@ -85,9 +108,25 @@ function FavoriteTelemetryCard({ favorites = [], compact = false }) {
     if (favorites.length <= 1) return;
     const rot = setInterval(() => {
       setIndex((i) => (i + 1) % favorites.length);
-    }, 6000);
+    }, 60000); // 1 minuto por señal
     return () => clearInterval(rot);
   }, [favorites.length]);
+
+  useEffect(() => {
+    if (!fav?.id) {
+      setStreamHist([]);
+      return;
+    }
+    let active = true;
+    window.electronAPI?.getWilreaderStreamHistory?.(fav.id)
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setStreamHist(rows);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [fav?.id, fav?.bitrate]);
 
   if (!fav) {
     return (
@@ -100,61 +139,41 @@ function FavoriteTelemetryCard({ favorites = [], compact = false }) {
 
   const videoOk = fav.videoHealth === 'OK';
   const audioOk = fav.audioHealth === 'OK' || fav.audioHealth === 'NO_PID';
+  const bitrateSeries = streamHist.map((r) => Number(r.bitrate) || 0);
+  if (bitrateSeries.length === 0 && fav.bitrate != null) bitrateSeries.push(fav.bitrate, fav.bitrate);
+
+  const ccDeltas = [];
+  for (let i = 0; i < streamHist.length; i++) {
+    if (i === 0) ccDeltas.push(0);
+    else ccDeltas.push(Math.max(0, (Number(streamHist[i].cc_errors) || 0) - (Number(streamHist[i - 1].cc_errors) || 0)));
+  }
+  if (ccDeltas.length === 0) ccDeltas.push(fav.ccErrorsDelta, fav.ccErrorsDelta);
+
+  const timelineSlices = streamHist.slice(-40);
 
   return (
     <div
-      className={`rounded-xl bg-white/[0.04] border border-white/15 flex flex-col justify-between gap-2 ${
+      className={`rounded-xl bg-[#0e1528]/80 border border-white/15 flex flex-col justify-between gap-2 ${
         compact ? 'flex-1 min-h-0 p-2.5' : 'p-4'
       }`}
     >
-      {/* Header: Signal Name & Favorite Indicator */}
+      {/* Header + Metadata */}
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <Star className="w-3.5 h-3.5 text-amber-300 fill-amber-300 shrink-0" />
           <span className={`${compact ? 'text-xs' : 'text-sm'} font-bold text-white truncate`}>
             {fav.name}
           </span>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {fav.resolution && (
-            <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-mono text-white/80">
-              {fav.resolution}
+          {fav.providerName && (
+            <span className="text-[10px] text-white/55 truncate hidden sm:inline">
+              · {fav.providerName}
             </span>
           )}
-          {favorites.length > 1 && (
-            <span className="text-[10px] font-mono text-white/45">
-              {safeIdx + 1}/{favorites.length}
+          {fav.irdIp && (
+            <span className="text-[10px] font-mono text-sky-300/80 shrink-0">
+              · {fav.irdIp}
             </span>
           )}
-        </div>
-      </div>
-
-      {/* Main Metrics: Tráfico & CC Errors */}
-      <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-xl bg-white/[0.05] border border-white/10 px-2.5 py-1.5">
-          <div className="text-[9px] uppercase tracking-wider text-white/50">Tráfico</div>
-          <div className={`${compact ? 'text-sm' : 'text-xl'} font-bold text-white tabular-nums mt-0.5`}>
-            {formatBitrateMbps(fav.bitrate)}
-          </div>
-        </div>
-        <div className="rounded-xl bg-white/[0.05] border border-white/10 px-2.5 py-1.5">
-          <div className="text-[9px] uppercase tracking-wider text-white/50">Continuidad (CC)</div>
-          <div
-            className={`${compact ? 'text-sm' : 'text-xl'} font-bold tabular-nums mt-0.5 ${
-              fav.ccErrorsDelta > 0 ? 'text-amber-300' : 'text-emerald-300'
-            }`}
-          >
-            {fav.ccErrorsDelta}
-          </div>
-        </div>
-      </div>
-
-      {/* Metadata & Health Badges */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-white/65">
-        <div className="truncate min-w-0">
-          {[fav.providerName, fav.irdIp ? `IRD ${fav.irdIp}` : '', fav.comment !== '-' ? fav.comment : '']
-            .filter(Boolean)
-            .join(' · ') || 'Señal monitoreada'}
         </div>
         <div className="flex items-center gap-1 shrink-0">
           <span
@@ -164,7 +183,7 @@ function FavoriteTelemetryCard({ favorites = [], compact = false }) {
                 : 'bg-rose-500/20 border-rose-400/40 text-rose-200'
             }`}
           >
-            Vid: {fav.videoHealth}
+            {videoOk ? 'Vid OK' : fav.videoHealth}
           </span>
           <span
             className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold ${
@@ -173,8 +192,79 @@ function FavoriteTelemetryCard({ favorites = [], compact = false }) {
                 : 'bg-amber-500/20 border-amber-400/40 text-amber-200'
             }`}
           >
-            Aud: {fav.audioHealth}
+            {audioOk ? 'Aud OK' : fav.audioHealth}
           </span>
+          {favorites.length > 1 && (
+            <span className="text-[10px] font-mono text-white/45 ml-0.5">
+              {safeIdx + 1}/{favorites.length}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Tráfico & Errores de Continuidad Cards with Charts */}
+      <div className="grid grid-cols-2 gap-2 flex-1 min-h-0">
+        <div className="rounded-xl bg-[#111a33]/90 border border-white/10 px-2.5 py-1.5 flex flex-col justify-between min-w-0">
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-[10px] text-white/60">Tráfico</span>
+            <span className={`${compact ? 'text-sm' : 'text-xl'} font-bold text-white tabular-nums`}>
+              {formatBitrateMbps(fav.bitrate)}
+            </span>
+          </div>
+          <MiniAreaChart
+            values={bitrateSeries}
+            stroke="#fb7185"
+            fill="rgba(251, 113, 133, 0.22)"
+            minFloor={5}
+          />
+        </div>
+
+        <div className="rounded-xl bg-[#111a33]/90 border border-white/10 px-2.5 py-1.5 flex flex-col justify-between min-w-0">
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-[10px] text-white/60">Continuidad</span>
+            <span
+              className={`${compact ? 'text-sm' : 'text-xl'} font-bold tabular-nums ${
+                fav.ccErrorsDelta > 0 ? 'text-amber-300' : 'text-white'
+              }`}
+            >
+              {fav.ccErrorsDelta} <span className="text-[9px] font-normal text-white/50">e/min</span>
+            </span>
+          </div>
+          <MiniAreaChart
+            values={ccDeltas}
+            stroke="#f59e0b"
+            fill="rgba(245, 158, 11, 0.18)"
+            minFloor={5}
+          />
+        </div>
+      </div>
+
+      {/* Línea de Tiempo del Historial */}
+      <div className="space-y-1 shrink-0">
+        <div className="flex items-center justify-between text-[9px] text-white/45">
+          <span>Línea de Tiempo del Historial</span>
+          <div className="flex items-center gap-2">
+            <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-xs bg-emerald-400" />OK</span>
+            <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-xs bg-amber-400" />CC</span>
+            <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-xs bg-rose-500" />Sin Bitrate</span>
+          </div>
+        </div>
+        <div className="h-2.5 w-full rounded bg-white/10 overflow-hidden flex gap-px">
+          {timelineSlices.length === 0 ? (
+            <div className={`w-full h-full ${fav.bitrate === 0 ? 'bg-rose-500' : 'bg-emerald-400/80'}`} />
+          ) : (
+            timelineSlices.map((r, i) => {
+              const prevCc = i > 0 ? Number(timelineSlices[i - 1].cc_errors) || 0 : Number(r.cc_errors) || 0;
+              const delta = (Number(r.cc_errors) || 0) - prevCc;
+              const color =
+                Number(r.bitrate) === 0
+                  ? 'bg-rose-500'
+                  : delta > 0
+                  ? 'bg-amber-400'
+                  : 'bg-emerald-400/85';
+              return <div key={i} className={`flex-1 h-full ${color}`} />;
+            })
+          )}
         </div>
       </div>
 
