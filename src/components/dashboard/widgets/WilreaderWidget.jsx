@@ -14,6 +14,7 @@ import {
   Search,
   Settings,
   ShieldAlert,
+  Star,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -65,6 +66,148 @@ function matchesFilter(alarm, filterId) {
   if (filterId === 'frozen') return joined.includes('CONGELADO');
   if (filterId === 'silent') return joined.includes('SILENCIOSO');
   return true;
+}
+
+function normalizeVuLevel(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 0;
+  // Handle dBFS (-60..0) or percentage (0..100)
+  if (n <= 0) {
+    return Math.max(0, Math.min(100, ((n + 60) / 60) * 100));
+  }
+  return Math.max(0, Math.min(100, n));
+}
+
+function FavoriteVideoVuMeter({ favorites = [], compact = false }) {
+  const [index, setIndex] = useState(0);
+  const [clip, setClip] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [vuLevel, setVuLevel] = useState(0);
+
+  const safeIdx = favorites.length > 0 ? index % favorites.length : 0;
+  const currentFav = favorites[safeIdx] || null;
+
+  useEffect(() => {
+    if (favorites.length <= 1) return;
+    const rot = setInterval(() => {
+      setIndex((i) => (i + 1) % favorites.length);
+    }, 15000);
+    return () => clearInterval(rot);
+  }, [favorites.length]);
+
+  useEffect(() => {
+    if (!currentFav) {
+      setClip(null);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    window.electronAPI?.captureWilreaderVideo?.(currentFav.id)
+      .then((res) => {
+        if (active && res?.videoUrl) {
+          setClip(res);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentFav?.id]);
+
+  useEffect(() => {
+    const levels = clip?.audioLevels;
+    if (!Array.isArray(levels) || levels.length === 0) {
+      setVuLevel(0);
+      return;
+    }
+    let ptr = 0;
+    const t = setInterval(() => {
+      setVuLevel(normalizeVuLevel(levels[ptr]));
+      ptr = (ptr + 1) % levels.length;
+    }, 150);
+    return () => clearInterval(t);
+  }, [clip]);
+
+  if (!currentFav) {
+    return (
+      <div className="flex-1 flex items-center justify-center gap-1.5 text-[11px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-400/20 rounded-xl px-3">
+        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+        <span>Sin alarmas activas</span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-no-expand={compact ? undefined : 'true'}
+      className={`relative rounded-xl overflow-hidden bg-black/55 border border-white/15 flex items-stretch ${
+        compact ? 'flex-1 min-h-0' : 'h-60'
+      }`}
+    >
+      <div className="flex-1 min-w-0 relative flex items-center justify-center">
+        {clip?.videoUrl ? (
+          <video
+            key={clip.videoUrl}
+            src={clip.videoUrl}
+            autoPlay
+            muted
+            loop
+            playsInline
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="text-[11px] text-white/50">
+            {loading ? `Cargando ${currentFav.name}...` : currentFav.name}
+          </div>
+        )}
+
+        <div className="absolute top-1.5 left-1.5 flex items-center gap-1 px-2 py-0.5 rounded-lg bg-black/70 border border-white/15 text-[10px] font-semibold text-white max-w-[80%] truncate">
+          <Star className="w-3 h-3 text-amber-300 fill-amber-300 shrink-0" />
+          <span className="truncate">{currentFav.name}</span>
+        </div>
+
+        {!compact && favorites.length > 1 && (
+          <div className="absolute bottom-2 left-2 flex items-center gap-1 flex-wrap max-w-[90%]">
+            {favorites.map((f, i) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setIndex(i)}
+                className={`px-2 py-0.5 rounded-md text-[10px] border cursor-pointer ${
+                  i === safeIdx
+                    ? 'bg-indigo-500/75 border-indigo-300 text-white font-semibold'
+                    : 'bg-black/65 border-white/15 text-white/70 hover:text-white'
+                }`}
+              >
+                {f.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Live VU Meter */}
+      <div className="w-5 bg-black/75 border-l border-white/10 p-1 flex flex-col justify-end shrink-0" title={`Audio: ${Math.round(vuLevel)}%`}>
+        <div className="w-full h-full rounded-sm bg-white/10 overflow-hidden flex flex-col justify-end">
+          <div
+            className="w-full transition-all duration-150 rounded-sm"
+            style={{
+              height: `${vuLevel}%`,
+              background:
+                vuLevel > 85
+                  ? 'linear-gradient(to top, #34d399, #fbbf24, #f43f5e)'
+                  : vuLevel > 60
+                  ? 'linear-gradient(to top, #34d399, #fbbf24)'
+                  : '#34d399',
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function WilreaderWidget({ isFullscreen }) {
@@ -203,7 +346,9 @@ export default function WilreaderWidget({ isFullscreen }) {
     }
   };
 
+  const [showCompactVideo, setShowCompactVideo] = useState(false);
   const alarms = wrState?.alarms || [];
+  const favorites = wrState?.favorites || [];
   const totalProblems = wrState?.totalProblems ?? alarms.length;
   const totalStreams = wrState?.totalStreams ?? 0;
 
@@ -249,17 +394,33 @@ export default function WilreaderWidget({ isFullscreen }) {
             </span>
           </div>
 
-          <span
-            className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 tabular-nums ${
-              totalProblems > 0
-                ? 'bg-rose-500/20 border-rose-500/45 text-rose-200'
-                : wrState?.connected
-                ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
-                : 'bg-white/5 border-white/10 text-white/50'
-            }`}
-          >
-            {totalProblems} {totalProblems === 1 ? 'alarma' : 'alarmas'}
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {favorites.length > 0 && topAlarms.length > 0 && (
+              <button
+                type="button"
+                data-no-expand="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowCompactVideo((v) => !v);
+                }}
+                className="px-1.5 py-0.5 rounded-full border border-white/15 bg-white/5 hover:bg-white/15 text-[10px] text-white/80 cursor-pointer"
+                title={showCompactVideo ? 'Ver alarmas' : 'Ver favoritos en vivo'}
+              >
+                {showCompactVideo ? 'Alarmas' : 'Video'}
+              </button>
+            )}
+            <span
+              className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 tabular-nums ${
+                totalProblems > 0
+                  ? 'bg-rose-500/20 border-rose-500/45 text-rose-200'
+                  : wrState?.connected
+                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                  : 'bg-white/5 border-white/10 text-white/50'
+              }`}
+            >
+              {totalProblems} {totalProblems === 1 ? 'alarma' : 'alarmas'}
+            </span>
+          </div>
         </div>
 
         <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-hidden">
@@ -272,11 +433,8 @@ export default function WilreaderWidget({ isFullscreen }) {
               <WifiOff className="w-3.5 h-3.5 shrink-0 text-amber-300" />
               <span className="line-clamp-2">{wrState.lastError}</span>
             </div>
-          ) : topAlarms.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center gap-1.5 text-[11px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-400/20 rounded-xl px-3">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Sin alarmas activas</span>
-            </div>
+          ) : (topAlarms.length === 0 || showCompactVideo) ? (
+            <FavoriteVideoVuMeter favorites={favorites} compact />
           ) : (
             topAlarms.map((a) => (
               <div
@@ -494,6 +652,17 @@ export default function WilreaderWidget({ isFullscreen }) {
             </div>
           )}
         </form>
+      )}
+
+      {/* Favorite Channels Live Video + VU Meter */}
+      {favorites.length > 0 && (
+        <div className="space-y-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-white/80">
+            <Star className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
+            <span>Favoritos en vivo (Video + Vúmetro)</span>
+          </div>
+          <FavoriteVideoVuMeter favorites={favorites} />
+        </div>
       )}
 
       {/* Tabs & Filters */}

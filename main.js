@@ -3827,6 +3827,7 @@ ipcMain.handle('wilreader-dismiss', (event, alarmKey) => wilreaderService.dismis
 ipcMain.handle('wilreader-restore', () => wilreaderService.restoreDismissed());
 ipcMain.handle('wilreader-get-history', (event, period) => wilreaderService.fetchHistory(period));
 ipcMain.handle('wilreader-toggle-stream-alarms', (event, streamId) => wilreaderService.toggleStreamAlarms(streamId));
+ipcMain.handle('wilreader-capture-favorite-video', (event, streamId) => wilreaderService.captureFavoriteVideo(streamId));
 ipcMain.handle('open-external-url', async (event, url) => {
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
     await shell.openExternal(url);
