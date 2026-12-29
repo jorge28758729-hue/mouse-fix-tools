@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage, clipboard, Notification, desktopCapturer, safeStorage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, dialog, nativeImage, clipboard, Notification, desktopCapturer, safeStorage, session } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -1637,6 +1637,25 @@ app.whenReady().then(() => {
   initControlOttService();
   initGmailService();
   bolsaLan.start().catch(() => {});
+
+  // Allow self-signed TLS for Control OTT subresources (<img src="/api/screenshot">) when allowInsecureTls is enabled
+  try {
+    session.defaultSession.setCertificateVerifyProc((request, callback) => {
+      try {
+        const cfg = loadConfig().controlOtt || {};
+        const allow = cfg.allowInsecureTls !== false;
+        const ottUrl = cfg.url || DEFAULT_CONTROL_OTT_URL;
+        if (allow && ottUrl) {
+          const ottHost = new URL(ottUrl.startsWith('http') ? ottUrl : `https://${ottUrl}`).hostname;
+          if (request.hostname === ottHost) {
+            callback(0);
+            return;
+          }
+        }
+      } catch {}
+      callback(-3); // use Chromium default verification
+    });
+  } catch {}
 });
 
 app.on('activate', () => {
@@ -1646,9 +1665,11 @@ app.on('activate', () => {
 
 app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
   try {
-    const cfg = controlOttService?.getConfig?.();
-    if (cfg?.allowInsecureTls && cfg?.url) {
-      const ottHost = new URL(cfg.url.startsWith('http') ? cfg.url : `https://${cfg.url}`).hostname;
+    const cfg = loadConfig().controlOtt || {};
+    const allow = cfg.allowInsecureTls !== false;
+    const ottUrl = cfg.url || DEFAULT_CONTROL_OTT_URL;
+    if (allow && ottUrl) {
+      const ottHost = new URL(ottUrl.startsWith('http') ? ottUrl : `https://${ottUrl}`).hostname;
       const reqHost = new URL(url).hostname;
       if (reqHost === ottHost) {
         event.preventDefault();
