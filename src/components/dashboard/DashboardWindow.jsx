@@ -5,7 +5,6 @@ import {
   Check,
   Maximize,
   Minimize2,
-  Monitor,
   Pencil,
   Plus,
 } from 'lucide-react';
@@ -210,16 +209,6 @@ export default function DashboardWindow() {
         </div>
 
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => window.electronAPI?.moveDashboardToOtherMonitor?.()}
-            title="Mover al otro monitor"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-white/75 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition-colors"
-          >
-            <Monitor className="w-3.5 h-3.5 text-electric-indigo" />
-            <span>Monitor 2</span>
-          </button>
-
           <button
             type="button"
             onClick={() => setIsAddModalOpen(true)}
