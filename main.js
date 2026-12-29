@@ -1034,7 +1034,7 @@ function startMetricsLoop() {
     } catch {}
   };
   tick();
-  metricsTimer = setInterval(tick, 1000);
+  metricsTimer = setInterval(tick, 2000);
 }
 
 // ─── WebView / Electron Video Wallpaper (WorkerW) ─────────────────────────────
@@ -1418,25 +1418,32 @@ function startTendederoWatcher() {
   tendederoTimer = setInterval(() => {
     if (loadConfig().enableTendedero === false) return;
     try {
-      const img = clipboard.readImage();
-      if (img && !img.isEmpty()) {
-        const res = tendederoStore.addImageBuffer(img.toPNG());
-        if (res.added) {
-          showTendederoWindow({ autoHideMs: 5000 });
-          emitTendederoUpdate();
-          return;
+      const formats = clipboard.availableFormats();
+      if (!formats || formats.length === 0) return;
+      const hasImage = formats.some((f) => f.startsWith('image/'));
+      if (hasImage) {
+        const img = clipboard.readImage();
+        if (img && !img.isEmpty()) {
+          const res = tendederoStore.addImageBuffer(img.toPNG());
+          if (res.added) {
+            showTendederoWindow({ autoHideMs: 5000 });
+            emitTendederoUpdate();
+            return;
+          }
         }
       }
-      const txt = clipboard.readText();
-      if (txt && txt.trim()) {
-        const resTxt = tendederoStore.addText(txt);
-        if (resTxt.added) {
-          showTendederoWindow({ autoHideMs: 5000 });
-          emitTendederoUpdate();
+      if (formats.some((f) => f.startsWith('text/'))) {
+        const txt = clipboard.readText();
+        if (txt && txt.trim()) {
+          const resTxt = tendederoStore.addText(txt);
+          if (resTxt.added) {
+            showTendederoWindow({ autoHideMs: 5000 });
+            emitTendederoUpdate();
+          }
         }
       }
     } catch {}
-  }, 1200);
+  }, 2500);
 }
 
 // ─── Bolsa (Cloud 48h + LAN Transfer) ─────────────────────────────────────────
@@ -1651,6 +1658,17 @@ app.on('certificate-error', (event, webContents, url, error, certificate, callba
     }
   } catch {}
   callback(false);
+});
+
+app.on('login', (event, webContents, details, authInfo, callback) => {
+  try {
+    const cfg = loadConfig().controlOtt;
+    if (cfg?.playmeUser && cfg?.playmePass) {
+      event.preventDefault();
+      callback(cfg.playmeUser, cfg.playmePass);
+      return;
+    }
+  } catch {}
 });
 
 app.on('before-quit', () => {
@@ -2766,6 +2784,7 @@ function createDashboardWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: false,
+      webviewTag: true,
     },
   });
 
@@ -3621,6 +3640,9 @@ ipcMain.handle('control-ott-get-config', () => {
       pollIntervalSec: 15,
       allowInsecureTls: true,
       soundEnabled: true,
+      playmeUrl: 'https://vivo.playme.com.ar',
+      playmeUser: '',
+      playmePass: '',
     };
   }
   return {
@@ -3629,6 +3651,9 @@ ipcMain.handle('control-ott-get-config', () => {
     pollIntervalSec: c.pollIntervalSec || 15,
     allowInsecureTls: c.allowInsecureTls !== false,
     soundEnabled: c.soundEnabled !== false,
+    playmeUrl: c.playmeUrl || 'https://vivo.playme.com.ar',
+    playmeUser: c.playmeUser || '',
+    playmePass: c.playmePass || '',
   };
 });
 ipcMain.handle('control-ott-save-config', async (event, nextC = {}) => {
@@ -3638,6 +3663,9 @@ ipcMain.handle('control-ott-save-config', async (event, nextC = {}) => {
     pollIntervalSec: Number(nextC.pollIntervalSec) || 15,
     allowInsecureTls: nextC.allowInsecureTls !== false,
     soundEnabled: nextC.soundEnabled !== false,
+    playmeUrl: String(nextC.playmeUrl || 'https://vivo.playme.com.ar').trim(),
+    playmeUser: String(nextC.playmeUser || '').trim(),
+    playmePass: String(nextC.playmePass || ''),
   };
   saveConfig({ controlOtt: merged });
   controlOttService.configure(merged);

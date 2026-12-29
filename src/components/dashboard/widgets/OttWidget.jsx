@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Tv,
   AlertTriangle,
@@ -32,6 +32,60 @@ function getIncidentStyle(status) {
   };
 }
 
+function PlaymeWebview({ url, user, pass, className = '' }) {
+  const webviewRef = useRef(null);
+
+  useEffect(() => {
+    const el = webviewRef.current;
+    if (!el || !url) return;
+
+    const handleDomReady = () => {
+      if (!user || !pass) return;
+      const u = JSON.stringify(user);
+      const p = JSON.stringify(pass);
+      el.executeJavaScript(`
+        (function() {
+          try {
+            var passInput = document.querySelector('input[type="password"]');
+            if (!passInput || passInput.dataset.mfFilled) return;
+            var form = passInput.closest('form') || document;
+            var userInput = form.querySelector('input[type="email"], input[type="text"], input[name*="user" i], input[name*="email" i]');
+            if (userInput) {
+              var setNative = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+              setNative.call(userInput, ${u});
+              userInput.dispatchEvent(new Event('input', { bubbles: true }));
+              userInput.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            var setPass = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+            setPass.call(passInput, ${p});
+            passInput.dispatchEvent(new Event('input', { bubbles: true }));
+            passInput.dispatchEvent(new Event('change', { bubbles: true }));
+            passInput.dataset.mfFilled = '1';
+            var btn = form.querySelector('button[type="submit"], input[type="submit"], button');
+            if (btn) btn.click();
+          } catch (e) {}
+        })();
+      `).catch(() => {});
+    };
+
+    el.addEventListener('dom-ready', handleDomReady);
+    return () => {
+      el.removeEventListener('dom-ready', handleDomReady);
+    };
+  }, [url, user, pass]);
+
+  if (!url) return null;
+  return (
+    <webview
+      ref={webviewRef}
+      src={url}
+      partition="persist:playme"
+      allowpopups="true"
+      className={`w-full h-full ${className}`}
+    />
+  );
+}
+
 export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
   const [ottState, setOttState] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -42,6 +96,9 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
     pollIntervalSec: 15,
     allowInsecureTls: true,
     soundEnabled: true,
+    playmeUrl: 'https://vivo.playme.com.ar',
+    playmeUser: '',
+    playmePass: '',
   });
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -57,6 +114,9 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
           pollIntervalSec: cfg.pollIntervalSec || 15,
           allowInsecureTls: cfg.allowInsecureTls !== false,
           soundEnabled: cfg.soundEnabled !== false,
+          playmeUrl: cfg.playmeUrl || 'https://vivo.playme.com.ar',
+          playmeUser: cfg.playmeUser || '',
+          playmePass: cfg.playmePass || '',
         });
       }
     } catch {
@@ -147,12 +207,13 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
   const totalChannels = ottState?.totalChannels ?? channels.length;
   const okCount = Math.max(0, totalChannels - totalProblems);
 
-  const rawBaseUrl = String(ottState?.url || config.url || '').trim();
-  const videoBaseUrl = rawBaseUrl
-    ? (/^https?:\/\//i.test(rawBaseUrl) ? rawBaseUrl : `https://${rawBaseUrl}`).replace(/\/api\/channels$/i, '')
-    : '';
+  const rawPlaymeUrl = String(config.playmeUrl || 'https://vivo.playme.com.ar').trim();
+  const playmeBaseUrl = rawPlaymeUrl
+    ? (/^https?:\/\//i.test(rawPlaymeUrl) ? rawPlaymeUrl : `https://${rawPlaymeUrl}`)
+    : 'https://vivo.playme.com.ar';
   const [selectedChannelUrl, setSelectedChannelUrl] = useState('');
-  const activeVideoUrl = selectedChannelUrl || videoBaseUrl;
+  const firstChannelWithUrl = channels.find((c) => c.url)?.url || '';
+  const activeVideoUrl = selectedChannelUrl || playmeBaseUrl || firstChannelWithUrl;
 
   const statusLabel =
     ottState?.enabled === false
@@ -172,16 +233,15 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
           data-no-expand="true"
           className="flex-1 min-h-0 rounded-2xl overflow-hidden bg-black/50 border border-white/15 relative"
         >
-          {videoBaseUrl ? (
-            <iframe
-              src={videoBaseUrl}
-              title="Control OTT Video"
-              className="w-full h-full border-0"
-              allow="autoplay; fullscreen"
+          {activeVideoUrl ? (
+            <PlaymeWebview
+              url={activeVideoUrl}
+              user={config.playmeUser}
+              pass={config.playmePass}
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center text-xs text-white/45">
-              Configurá la URL de Control OTT para ver el video
+              Configurá la URL y credenciales de Playme para ver el video
             </div>
           )}
         </div>
@@ -366,6 +426,39 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
             </div>
           </div>
 
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] text-white/55 mb-1">URL de Playme (Video)</label>
+              <input
+                type="text"
+                value={config.playmeUrl}
+                onChange={(e) => setConfig((c) => ({ ...c, playmeUrl: e.target.value }))}
+                placeholder="https://vivo.playme.com.ar"
+                className="w-full bg-black/30 border border-white/10 focus:border-electric-indigo/60 rounded-xl px-3 py-2 text-xs text-white outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-white/55 mb-1">Usuario Playme</label>
+              <input
+                type="text"
+                value={config.playmeUser}
+                onChange={(e) => setConfig((c) => ({ ...c, playmeUser: e.target.value }))}
+                placeholder="usuario"
+                className="w-full bg-black/30 border border-white/10 focus:border-electric-indigo/60 rounded-xl px-3 py-2 text-xs text-white outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-white/55 mb-1">Contraseña Playme</label>
+              <input
+                type="password"
+                value={config.playmePass}
+                onChange={(e) => setConfig((c) => ({ ...c, playmePass: e.target.value }))}
+                placeholder="••••••••"
+                className="w-full bg-black/30 border border-white/10 focus:border-electric-indigo/60 rounded-xl px-3 py-2 text-xs text-white outline-none"
+              />
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-4">
               <label className="flex items-center gap-2 text-xs text-white/70 cursor-pointer">
@@ -431,15 +524,14 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
         <div className="lg:col-span-8 flex flex-col gap-2 min-h-[340px]">
           <div className="flex-1 min-h-0 rounded-2xl overflow-hidden bg-black/60 border border-white/15 relative">
             {activeVideoUrl ? (
-              <iframe
-                src={activeVideoUrl}
-                title="Control OTT Live Video"
-                className="w-full h-full border-0"
-                allow="autoplay; fullscreen"
+              <PlaymeWebview
+                url={activeVideoUrl}
+                user={config.playmeUser}
+                pass={config.playmePass}
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center text-xs text-white/45">
-                Configurá la URL de Control OTT para ver el video en vivo
+                Configurá la URL y credenciales de Playme para ver el video en vivo
               </div>
             )}
           </div>

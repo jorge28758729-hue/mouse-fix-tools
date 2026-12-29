@@ -8,7 +8,6 @@ import {
   Pencil,
   Plus,
 } from 'lucide-react';
-import FloatingTopBar from '../FloatingTopBar';
 import WidgetCard from './WidgetCard';
 import AddWidgetModal from './AddWidgetModal';
 import { FALLBACK_DEFAULT_WIDGETS, getWidgetMeta } from './widgetRegistry';
@@ -23,6 +22,21 @@ function formatClock(date) {
   });
 }
 
+// Isolated clock: only this tiny component re-renders every second,
+// instead of the whole dashboard (all widgets) as before.
+function HeaderClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <span className="text-xs font-mono text-white/55 px-2 py-0.5 rounded-md bg-white/5 border border-white/10 tabular-nums">
+      {formatClock(now)}
+    </span>
+  );
+}
+
 export default function DashboardWindow() {
   const [widgets, setWidgets] = useState(FALLBACK_DEFAULT_WIDGETS);
   const [isEditing, setIsEditing] = useState(false);
@@ -30,17 +44,10 @@ export default function DashboardWindow() {
   const [expandedWidgetId, setExpandedWidgetId] = useState(null);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [now, setNow] = useState(() => new Date());
   const [draggedId, setDraggedId] = useState(null);
   const [dragOverId, setDragOverId] = useState(null);
 
   const gridRef = useRef(null);
-
-  // Live clock in titlebar
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Load initial dashboard config & listen for maximize state
   useEffect(() => {
@@ -175,37 +182,28 @@ export default function DashboardWindow() {
   const ExpandedIcon = expandedMeta?.icon;
 
   return (
-    <div className="h-screen w-screen bg-gradient-to-br from-[#11172b] via-[#15182e] to-[#121c2c] text-white flex flex-col overflow-hidden select-none relative">
-      {/* iOS 27 Pastel Liquid Glass animated aurora background */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <motion.div
-          animate={{ x: [0, 30, 0], y: [0, 20, 0] }}
-          transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute -top-28 -left-24 w-[46%] h-[46%] rounded-full bg-[#c4b5fd]/22 blur-[120px]"
-        />
-        <motion.div
-          animate={{ x: [0, -25, 0], y: [0, 25, 0] }}
-          transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute top-1/4 -right-24 w-[42%] h-[44%] rounded-full bg-[#7dd3fc]/20 blur-[120px]"
-        />
-        <motion.div
-          animate={{ x: [0, 20, 0], y: [0, -20, 0] }}
-          transition={{ duration: 20, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute -bottom-24 left-1/4 w-[40%] h-[38%] rounded-full bg-[#6ee7b7]/16 blur-[120px]"
-        />
-        <div className="absolute bottom-10 right-1/4 w-[28%] h-[28%] rounded-full bg-[#fda4af]/14 blur-[110px]" />
-      </div>
-
+    <div
+      className="h-screen w-screen text-white flex flex-col overflow-hidden select-none relative"
+      style={{
+        // Static pastel aurora built from gradients: same look, zero blur filters / animation cost
+        backgroundColor: '#131a2e',
+        backgroundImage: [
+          'radial-gradient(ellipse 55% 50% at 8% 6%, rgba(196,181,253,0.26), transparent 70%)',
+          'radial-gradient(ellipse 50% 55% at 96% 32%, rgba(125,211,252,0.22), transparent 70%)',
+          'radial-gradient(ellipse 50% 45% at 38% 104%, rgba(110,231,183,0.17), transparent 70%)',
+          'radial-gradient(ellipse 35% 35% at 76% 88%, rgba(253,164,175,0.15), transparent 70%)',
+          'linear-gradient(135deg, #11172b 0%, #15182e 50%, #121c2c 100%)',
+        ].join(','),
+      }}
+    >
       {/* Dashboard Toolbar (inside standard OS window) */}
-      <header className="relative z-20 h-12 px-4 flex items-center justify-between border-b border-white/10 bg-white/[0.04] backdrop-blur-2xl shrink-0 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)]">
+      <header className="relative z-20 h-12 px-4 flex items-center justify-between border-b border-white/10 bg-white/[0.06] shrink-0 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)]">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-2.5 h-2.5 rounded-full bg-electric-indigo shadow-[0_0_10px_rgba(99,102,241,0.8)] shrink-0" />
           <span className="text-xs font-semibold tracking-wider uppercase text-white/90 truncate">
             MOUSE FIX · Centro de Control
           </span>
-          <span className="text-xs font-mono text-white/45 px-2 py-0.5 rounded-md bg-white/5 border border-white/10">
-            {formatClock(now)}
-          </span>
+          <HeaderClock />
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -291,7 +289,7 @@ export default function DashboardWindow() {
                 </span>
               </div>
 
-              <div className="flex-1 min-h-0 p-5 overflow-y-auto rounded-[26px] bg-white/[0.055] backdrop-blur-2xl border border-white/15 shadow-[0_18px_48px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.16)]">
+              <div className="flex-1 min-h-0 p-5 overflow-y-auto rounded-[26px] bg-[#161c32]/85 border border-white/20 shadow-[0_18px_48px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]">
                 {renderWidgetContent(expandedWidget, {
                   isFullscreen: true,
                   onUpdateConfig: handleUpdateWidgetConfig,
@@ -360,9 +358,6 @@ export default function DashboardWindow() {
           )}
         </AnimatePresence>
       </main>
-
-      {/* Bottom iOS 27 Liquid Glass Taskbar Dock */}
-      <FloatingTopBar embeddedBottomBar />
 
       <AddWidgetModal
         isOpen={isAddModalOpen}

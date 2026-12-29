@@ -104,13 +104,16 @@ export default function WidgetCard({
       style={{
         gridColumn: `span ${activeColSpan} / span ${activeColSpan}`,
         gridRow: `span ${activeRowSpan} / span ${activeRowSpan}`,
+        contain: 'layout style paint',
+        backgroundImage: `radial-gradient(circle at 12% 8%, ${accentColor}26, transparent 52%), linear-gradient(145deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04))`,
+        boxShadow: '0 12px 32px rgba(8,12,24,0.35), inset 0 1px 0 rgba(255,255,255,0.2)',
       }}
       className={[
-        'relative flex flex-col p-3.5 overflow-hidden select-none rounded-[24px] bg-white/[0.055] backdrop-blur-2xl border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-200 hover:border-white/25 hover:bg-white/[0.08]',
+        'relative flex flex-col p-3.5 overflow-hidden select-none rounded-[24px] bg-[#161c32]/80 border border-white/20 transition-colors duration-150 hover:border-white/30',
         !isEditing ? 'cursor-pointer group' : 'cursor-grab active:cursor-grabbing',
-        isEditing ? 'border-electric-indigo/50 ring-1 ring-electric-indigo/30' : '',
+        isEditing ? 'border-indigo-300/60 ring-1 ring-indigo-300/35' : '',
         isDragging ? 'opacity-40 scale-[0.98]' : '',
-        isDragOver ? 'border-electric-indigo ring-2 ring-electric-indigo/60 bg-indigo-glow' : '',
+        isDragOver ? 'border-sky-300 ring-2 ring-sky-300/60 bg-sky-400/15' : '',
       ].join(' ')}
     >
       {/* Header */}
