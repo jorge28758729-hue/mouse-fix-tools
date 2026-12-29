@@ -2997,6 +2997,7 @@ ipcMain.handle('ping-stop', (event, id) => pingMonitor.stop(id));
 ipcMain.handle('ping-stop-all', () => pingMonitor.stopAll());
 ipcMain.handle('ping-remove', (event, id) => pingMonitor.remove(id));
 ipcMain.handle('ping-select', (event, id) => pingMonitor.select(id));
+ipcMain.handle('ping-set-traceroute', (event, enabled) => pingMonitor.setTracerouteEnabled(Boolean(enabled)));
 
 // ─── Reminders & Countdown ────────────────────────────────────────────────────
 let reminderLoopTimer = null;
