@@ -10,6 +10,7 @@ import {
   Wind,
   X,
 } from 'lucide-react';
+import WeatherAnimatedIcon from './WeatherAnimatedIcon';
 
 const FIFTEEN_MIN_MS = 15 * 60 * 1000;
 
@@ -287,18 +288,20 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
 
   // ─── Compact View ─────────────────────────────────────────────────────────────
   if (!isFullscreen) {
+    const compactHours = remainingHours.slice(0, 8);
+    const compactDays = days.slice(0, 5);
     return (
-      <div className="relative h-full flex flex-col justify-between gap-2">
+      <div className="relative h-full flex flex-col justify-between gap-2 overflow-hidden">
         {selectorOpen && renderCityDropdown(true)}
 
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <MapPin className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              <span className="text-xs font-medium text-white/85 truncate">{cityName}</span>
+              <MapPin className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              <span className="text-xs font-semibold text-white/95 truncate">{cityName}</span>
             </div>
-            <div className="flex items-center gap-1 text-[11px] text-white/50 mt-0.5 tabular-nums">
-              <Clock className="w-3 h-3 text-white/40" />
+            <div className="flex items-center gap-1 text-[11px] text-sky-100/70 mt-0.5 tabular-nums">
+              <Clock className="w-3 h-3 text-sky-200/70" />
               <span>{timeParts.timeShort}</span>
             </div>
           </div>
@@ -311,7 +314,7 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
               setSelectorOpen((v) => !v);
             }}
             title="Cambiar ciudad"
-            className="px-2 py-1 rounded-lg text-[11px] bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white transition-colors shrink-0 flex items-center gap-1"
+            className="px-2 py-1 rounded-xl text-[11px] bg-white/10 hover:bg-white/20 border border-white/15 text-white/85 hover:text-white transition-colors shrink-0 flex items-center gap-1"
           >
             <Search className="w-3 h-3" />
             <span>Ciudad</span>
@@ -319,31 +322,73 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
         </div>
 
         {loading && !data ? (
-          <div className="flex-1 flex items-center justify-center text-xs text-white/40">
+          <div className="flex-1 flex items-center justify-center text-xs text-white/50">
             Cargando clima...
           </div>
         ) : (
-          <div className="flex items-end justify-between gap-2 pt-1">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="text-3xl leading-none select-none">{current.emoji || '🌤️'}</span>
-              <div className="min-w-0">
-                <div className="text-2xl font-bold text-white leading-none tabular-nums">
-                  {current.temp != null ? `${current.temp}°` : '--°'}
+          <div className="flex-1 min-h-0 flex flex-col justify-between gap-2">
+            {/* Current Hero */}
+            <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-2xl bg-gradient-to-br from-sky-300/15 via-indigo-300/10 to-purple-300/15 border border-white/15 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <WeatherAnimatedIcon emoji={current.emoji} label={current.label} size={42} />
+                <div className="min-w-0">
+                  <div className="text-2xl font-bold text-white leading-none tabular-nums">
+                    {current.temp != null ? `${current.temp}°` : '--°'}
+                  </div>
+                  <p className="text-[11px] text-sky-100/80 truncate mt-0.5">
+                    {current.label || 'Sin datos'}
+                  </p>
                 </div>
-                <p className="text-[11px] text-white/60 truncate mt-1">
-                  {current.label || 'Sin datos'}
-                </p>
               </div>
+
+              {today && (
+                <div className="text-right text-[11px] text-white/75 tabular-nums shrink-0">
+                  <div className="text-white/95 font-semibold">
+                    {today.tempMin}° / {today.tempMax}°
+                  </div>
+                  <div className="text-sky-200/85">
+                    💧 {today.precipProb ?? 0}%
+                  </div>
+                </div>
+              )}
             </div>
 
-            {today && (
-              <div className="text-right text-[11px] text-white/60 tabular-nums shrink-0">
-                <div className="text-white/80 font-medium">
-                  {today.tempMin}° / {today.tempMax}°
-                </div>
-                <div className="text-white/45">
-                  💧 {today.precipProb ?? 0}%
-                </div>
+            {/* Hourly Strip */}
+            {compactHours.length > 0 && (
+              <div
+                data-no-expand="true"
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+              >
+                {compactHours.map((h) => (
+                  <div
+                    key={h.time}
+                    className="min-w-[46px] px-1.5 py-1 rounded-xl bg-white/[0.07] border border-white/10 flex flex-col items-center gap-0.5 shrink-0"
+                  >
+                    <span className="text-[9px] text-white/60 tabular-nums">{h.time}</span>
+                    <span className="text-xs leading-none">{h.emoji}</span>
+                    <span className="text-[11px] font-semibold text-white tabular-nums">{h.temp}°</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Daily Strip */}
+            {compactDays.length > 0 && (
+              <div className="grid grid-cols-5 gap-1 pt-1 border-t border-white/10 shrink-0">
+                {compactDays.map((d, idx) => (
+                  <div
+                    key={d.date}
+                    className="px-1 py-1 rounded-lg bg-white/[0.04] flex flex-col items-center text-center min-w-0"
+                  >
+                    <span className="text-[9px] text-white/65 capitalize truncate w-full">
+                      {idx === 0 ? 'Hoy' : formatDayLabel(d.date, idx).slice(0, 3)}
+                    </span>
+                    <span className="text-xs leading-none my-0.5">{d.emoji}</span>
+                    <span className="text-[10px] text-white/85 font-medium tabular-nums">
+                      {d.tempMin}°/{d.tempMax}°
+                    </span>
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -409,9 +454,9 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
         <>
           {/* Hero Card */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="md:col-span-2 bg-white/5 border border-white/10 rounded-2xl p-5 flex items-center justify-between gap-4">
+            <div className="md:col-span-2 bg-gradient-to-br from-sky-300/15 via-indigo-300/10 to-purple-300/15 border border-white/15 rounded-2xl p-5 flex items-center justify-between gap-4">
               <div className="flex items-center gap-5">
-                <span className="text-6xl leading-none select-none">{current.emoji || '🌤️'}</span>
+                <WeatherAnimatedIcon emoji={current.emoji} label={current.label} size={76} />
                 <div>
                   <div className="text-5xl font-bold text-white tabular-nums leading-none">
                     {current.temp != null ? `${current.temp}°C` : '--°C'}

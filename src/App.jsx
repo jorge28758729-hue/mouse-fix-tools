@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import WallpaperTab from './components/WallpaperTab';
 import FloatingBarTab from './components/FloatingBarTab';
+import DashboardWidgetsTab from './components/DashboardWidgetsTab';
 
 function extractButtonBindings(config) {
   if (!config || typeof config !== 'object') return {};
@@ -397,6 +398,17 @@ const App = () => {
             <Layers size={14} />
             Barra Flotante
           </button>
+          <button
+            onClick={() => setActiveSection('dashboard')}
+            className={`px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
+              activeSection === 'dashboard'
+                ? 'bg-purple-500/25 text-purple-200 border border-purple-400/35'
+                : 'text-white/50 hover:text-white/80'
+            }`}
+          >
+            <LayoutDashboard size={14} />
+            Widgets Dashboard
+          </button>
         </div>
         <button
           onClick={() => window.electronAPI?.openDashboard?.()}
@@ -411,6 +423,10 @@ const App = () => {
       {activeSection === 'wallpaper' ? (
         <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
           <WallpaperTab />
+        </main>
+      ) : activeSection === 'dashboard' ? (
+        <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">
+          <DashboardWidgetsTab />
         </main>
       ) : activeSection === 'floatingbar' ? (
         <main className="flex-1 overflow-hidden flex flex-col relative z-10 min-h-0">

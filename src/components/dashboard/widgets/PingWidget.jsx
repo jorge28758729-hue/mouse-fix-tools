@@ -456,6 +456,69 @@ export default function PingWidget({ widget, isFullscreen, onUpdateConfig }) {
               </div>
             </div>
           )}
+
+          {/* Traceroute Hops */}
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-4">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-xs font-semibold text-white/85">
+                Traceroute · {selected.target}
+              </span>
+              <span className="text-[11px] text-white/50">
+                {selected.tracerouteRunning
+                  ? 'Trazando ruta...'
+                  : Array.isArray(selected.hops) && selected.hops.length > 0
+                  ? `${selected.hops.length} saltos`
+                  : 'Esperando trazado'}
+              </span>
+            </div>
+
+            {selected.tracerouteError ? (
+              <p className="text-xs text-rose-300">{selected.tracerouteError}</p>
+            ) : !Array.isArray(selected.hops) || selected.hops.length === 0 ? (
+              <p className="text-xs text-white/45">
+                {selected.tracerouteRunning
+                  ? 'Ejecutando tracert, los saltos aparecerán en unos segundos...'
+                  : 'No hay saltos de traceroute disponibles para este destino.'}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono">
+                  <thead>
+                    <tr className="text-[10px] uppercase tracking-wider text-white/45 border-b border-white/10">
+                      <th className="py-1.5 pr-3">#</th>
+                      <th className="py-1.5 pr-3">Host / IP</th>
+                      <th className="py-1.5 pr-3 text-right">Latencia</th>
+                      <th className="py-1.5 text-right">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {selected.hops.map((h, idx) => (
+                      <tr key={`${h.hop ?? idx}-${h.ip || 'timeout'}`} className="hover:bg-white/[0.04]">
+                        <td className="py-1.5 pr-3 text-white/50 tabular-nums">{h.hop ?? idx + 1}</td>
+                        <td className="py-1.5 pr-3 text-white/90 truncate max-w-[260px]">
+                          {h.timeout ? '* * * (Tiempo de espera agotado)' : h.hostname && h.hostname !== h.ip ? `${h.hostname} (${h.ip})` : h.ip || h.host || '*'}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right tabular-nums text-sky-300">
+                          {h.timeout ? '--' : h.ms != null ? `${h.ms} ms` : h.avgMs != null ? `${h.avgMs} ms` : '--'}
+                        </td>
+                        <td className="py-1.5 text-right">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-sans ${
+                              h.timeout
+                                ? 'bg-amber-500/15 text-amber-200'
+                                : 'bg-emerald-500/15 text-emerald-200'
+                            }`}
+                          >
+                            {h.timeout ? 'Timeout' : 'OK'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

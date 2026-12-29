@@ -144,9 +144,10 @@ export default function SystemWidget({ isFullscreen }) {
     );
   }, [processes, search]);
 
-  const cpuPct = clampPct(metrics?.cpuPct);
-  const ramPct = clampPct(metrics?.ramPct);
-  const diskPct = clampPct(metrics?.diskPct);
+  const m = metrics?.latest || metrics || {};
+  const cpuPct = clampPct(m?.cpuPct);
+  const ramPct = clampPct(m?.ramPct);
+  const diskPct = clampPct(m?.diskPct);
 
   // ─── Compact View ─────────────────────────────────────────────────────────────
   if (!isFullscreen) {
@@ -179,10 +180,10 @@ export default function SystemWidget({ isFullscreen }) {
               </span>
               <span className="font-semibold text-white tabular-nums">
                 {ramPct.toFixed(0)}%
-                {metrics?.ramTotalBytes ? (
+                {m?.ramTotalBytes ? (
                   <span className="text-white/45 font-normal">
                     {' '}
-                    ({formatBytes(metrics.ramUsedBytes)} / {formatBytes(metrics.ramTotalBytes)})
+                    ({formatBytes(m.ramUsedBytes)} / {formatBytes(m.ramTotalBytes)})
                   </span>
                 ) : null}
               </span>
@@ -217,11 +218,11 @@ export default function SystemWidget({ isFullscreen }) {
         <div className="flex items-center justify-between text-[11px] text-white/60 pt-1.5 border-t border-white/10 tabular-nums">
           <span className="flex items-center gap-1 text-emerald-400">
             <ArrowDown className="w-3 h-3" />
-            {formatBytesPerSec(metrics?.downBps)}
+            {formatBytesPerSec(m?.downBps)}
           </span>
           <span className="flex items-center gap-1 text-sky-400">
             <ArrowUp className="w-3 h-3" />
-            {formatBytesPerSec(metrics?.upBps)}
+            {formatBytesPerSec(m?.upBps)}
           </span>
         </div>
       </div>
@@ -266,7 +267,7 @@ export default function SystemWidget({ isFullscreen }) {
             />
           </div>
           <p className="text-[11px] text-white/50 tabular-nums">
-            {formatBytes(metrics?.ramUsedBytes)} / {formatBytes(metrics?.ramTotalBytes)}
+            {formatBytes(m?.ramUsedBytes)} / {formatBytes(m?.ramTotalBytes)}
           </p>
         </div>
 
@@ -275,21 +276,21 @@ export default function SystemWidget({ isFullscreen }) {
           <div className="flex items-center justify-between text-xs text-white/60 mb-2">
             <span className="flex items-center gap-1.5 truncate">
               <Network className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span className="truncate">{metrics?.iface || 'Red'}</span>
+              <span className="truncate">{m?.iface || 'Red'}</span>
             </span>
           </div>
           <div className="flex items-center justify-between text-xs tabular-nums">
             <span className="flex items-center gap-1 text-emerald-400 font-semibold">
               <ArrowDown className="w-3.5 h-3.5" />
-              {formatBytesPerSec(metrics?.downBps)}
+              {formatBytesPerSec(m?.downBps)}
             </span>
             <span className="flex items-center gap-1 text-sky-400 font-semibold">
               <ArrowUp className="w-3.5 h-3.5" />
-              {formatBytesPerSec(metrics?.upBps)}
+              {formatBytesPerSec(m?.upBps)}
             </span>
           </div>
           <p className="text-[11px] text-white/45 mt-1.5 tabular-nums">
-            Sesión: ↓ {formatBytes(metrics?.totalDownBytes)} · ↑ {formatBytes(metrics?.totalUpBytes)}
+            Sesión: ↓ {formatBytes(m?.totalDownBytes)} · ↑ {formatBytes(m?.totalUpBytes)}
           </p>
         </div>
 
@@ -309,7 +310,7 @@ export default function SystemWidget({ isFullscreen }) {
             />
           </div>
           <p className="text-[11px] text-white/50 tabular-nums">
-            Libre: {formatBytes(metrics?.diskFreeBytes)} / {formatBytes(metrics?.diskTotalBytes)}
+            Libre: {formatBytes(m?.diskFreeBytes)} / {formatBytes(m?.diskTotalBytes)}
           </p>
         </div>
       </div>

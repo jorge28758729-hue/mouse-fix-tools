@@ -137,33 +137,38 @@ export default function WidgetCard({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {!isEditing ? (
+        <div className="flex items-center gap-1 shrink-0 relative z-10">
+          {!isEditing && (
             <button
               type="button"
+              data-no-expand="true"
               onClick={(e) => {
                 e.stopPropagation();
                 onExpand?.(widget);
               }}
               title="Expandir módulo"
-              className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors opacity-70 group-hover:opacity-100"
+              className="p-1.5 rounded-xl text-white/45 hover:text-white hover:bg-white/15 transition-colors opacity-70 group-hover:opacity-100"
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
-          ) : (
-            <button
-              type="button"
-              data-no-expand
-              onClick={(e) => {
-                e.stopPropagation();
-                onRemove?.(widget.id);
-              }}
-              title="Quitar widget"
-              className="p-1.5 rounded-lg text-rose-400/80 hover:text-rose-300 hover:bg-rose-500/20 transition-colors"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
           )}
+          <button
+            type="button"
+            data-no-expand="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove?.(widget.id);
+            }}
+            title="Cerrar widget (podés rehabilitarlo en el Panel de Control)"
+            className={[
+              'p-1.5 rounded-xl transition-colors',
+              isEditing
+                ? 'text-rose-300 hover:text-rose-200 hover:bg-rose-400/25'
+                : 'text-white/35 hover:text-rose-200 hover:bg-rose-400/25 opacity-0 group-hover:opacity-100',
+            ].join(' ')}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 

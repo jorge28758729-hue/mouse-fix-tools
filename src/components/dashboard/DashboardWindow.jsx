@@ -65,11 +65,17 @@ export default function DashboardWindow() {
     const unsubscribeFull = api?.onDashboardFullscreen?.((val) => {
       setIsFullscreen(Boolean(val));
     });
+    const unsubscribeCfg = api?.onDashboardConfigUpdated?.((cfg) => {
+      if (Array.isArray(cfg?.widgets)) {
+        setWidgets(cfg.widgets);
+      }
+    });
 
     return () => {
       active = false;
       unsubscribeMax?.();
       unsubscribeFull?.();
+      unsubscribeCfg?.();
     };
   }, []);
 
@@ -170,12 +176,25 @@ export default function DashboardWindow() {
   const ExpandedIcon = expandedMeta?.icon;
 
   return (
-    <div className="h-screen w-screen bg-[#07080d] text-white flex flex-col overflow-hidden select-none relative">
-      {/* iOS 27 Liquid Glass ambient background */}
+    <div className="h-screen w-screen bg-gradient-to-br from-[#11172b] via-[#15182e] to-[#121c2c] text-white flex flex-col overflow-hidden select-none relative">
+      {/* iOS 27 Pastel Liquid Glass animated aurora background */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-24 -left-24 w-[42%] h-[42%] rounded-full bg-indigo-500/15 blur-[120px]" />
-        <div className="absolute top-1/4 -right-24 w-[38%] h-[42%] rounded-full bg-cyan-500/12 blur-[120px]" />
-        <div className="absolute -bottom-24 left-1/3 w-[40%] h-[36%] rounded-full bg-purple-600/12 blur-[120px]" />
+        <motion.div
+          animate={{ x: [0, 30, 0], y: [0, 20, 0] }}
+          transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute -top-28 -left-24 w-[46%] h-[46%] rounded-full bg-[#c4b5fd]/22 blur-[120px]"
+        />
+        <motion.div
+          animate={{ x: [0, -25, 0], y: [0, 25, 0] }}
+          transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute top-1/4 -right-24 w-[42%] h-[44%] rounded-full bg-[#7dd3fc]/20 blur-[120px]"
+        />
+        <motion.div
+          animate={{ x: [0, 20, 0], y: [0, -20, 0] }}
+          transition={{ duration: 20, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute -bottom-24 left-1/4 w-[40%] h-[38%] rounded-full bg-[#6ee7b7]/16 blur-[120px]"
+        />
+        <div className="absolute bottom-10 right-1/4 w-[28%] h-[28%] rounded-full bg-[#fda4af]/14 blur-[110px]" />
       </div>
 
       {/* Dashboard Toolbar (inside standard OS window) */}

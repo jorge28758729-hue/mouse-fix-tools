@@ -237,4 +237,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('dashboard-fullscreen', subscription);
     return () => ipcRenderer.removeListener('dashboard-fullscreen', subscription);
   },
+  onDashboardConfigUpdated: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('dashboard-config-updated', subscription);
+    return () => ipcRenderer.removeListener('dashboard-config-updated', subscription);
+  },
 });

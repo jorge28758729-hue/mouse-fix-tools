@@ -2893,7 +2893,16 @@ ipcMain.handle('dashboard-move-to-display', () => {
   return { moved: true, displayCount };
 });
 ipcMain.handle('dashboard-get-config', () => dashboardStore.getConfig());
-ipcMain.handle('dashboard-save-config', (e, partial) => dashboardStore.saveConfig(partial));
+ipcMain.handle('dashboard-save-config', (e, partial) => {
+  const saved = dashboardStore.saveConfig(partial);
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+    dashboardWindow.webContents.send('dashboard-config-updated', saved);
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('dashboard-config-updated', saved);
+  }
+  return saved;
+});
 ipcMain.handle('weather-search-cities', (e, query) => weatherService.searchCities(query));
 ipcMain.handle('weather-get-city', (e, payload) => weatherService.getWeatherForCity(payload));
 
