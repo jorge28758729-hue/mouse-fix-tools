@@ -106,9 +106,9 @@ export default function WidgetCard({
         gridRow: `span ${activeRowSpan} / span ${activeRowSpan}`,
       }}
       className={[
-        'glass-card relative flex flex-col p-3.5 overflow-hidden select-none',
+        'relative flex flex-col p-3.5 overflow-hidden select-none rounded-[24px] bg-white/[0.055] backdrop-blur-2xl border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-200 hover:border-white/25 hover:bg-white/[0.08]',
         !isEditing ? 'cursor-pointer group' : 'cursor-grab active:cursor-grabbing',
-        isEditing ? 'border-electric-indigo/40 ring-1 ring-electric-indigo/20' : '',
+        isEditing ? 'border-electric-indigo/50 ring-1 ring-electric-indigo/30' : '',
         isDragging ? 'opacity-40 scale-[0.98]' : '',
         isDragOver ? 'border-electric-indigo ring-2 ring-electric-indigo/60 bg-indigo-glow' : '',
       ].join(' ')}

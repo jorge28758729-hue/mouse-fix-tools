@@ -221,6 +221,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   hideDashboard: () => ipcRenderer.send('dashboard-hide'),
   minimizeDashboard: () => ipcRenderer.send('dashboard-minimize'),
   toggleMaximizeDashboard: () => ipcRenderer.send('dashboard-toggle-maximize'),
+  toggleFullscreenDashboard: () => ipcRenderer.send('dashboard-toggle-fullscreen'),
   moveDashboardToOtherMonitor: () => ipcRenderer.invoke('dashboard-move-to-display'),
   getDashboardConfig: () => ipcRenderer.invoke('dashboard-get-config'),
   saveDashboardConfig: (partial) => ipcRenderer.invoke('dashboard-save-config', partial),
@@ -230,5 +231,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('dashboard-maximized', subscription);
     return () => ipcRenderer.removeListener('dashboard-maximized', subscription);
+  },
+  onDashboardFullscreen: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('dashboard-fullscreen', subscription);
+    return () => ipcRenderer.removeListener('dashboard-fullscreen', subscription);
   },
 });

@@ -2702,8 +2702,18 @@ function createDashboardWindow() {
 
   const cfg = dashboardStore.getConfig();
   const savedBounds = cfg.bounds;
+  const displays = screen.getAllDisplays();
+  const isBoundsVisible =
+    savedBounds &&
+    displays.some((d) => {
+      const wa = d.workArea;
+      const cx = savedBounds.x + Math.round(savedBounds.width / 2);
+      const cy = savedBounds.y + Math.round(savedBounds.height / 2);
+      return cx >= wa.x && cx <= wa.x + wa.width && cy >= wa.y && cy <= wa.y + wa.height;
+    });
+
   let winBounds;
-  if (savedBounds) {
+  if (isBoundsVisible) {
     winBounds = {
       x: savedBounds.x,
       y: savedBounds.y,
@@ -2712,10 +2722,9 @@ function createDashboardWindow() {
     };
   } else {
     const primary = screen.getPrimaryDisplay();
-    const secondary = screen.getAllDisplays().find((d) => d.id !== primary.id);
-    const wa = (secondary || primary).workArea;
-    const width = Math.min(1200, wa.width);
-    const height = Math.min(800, wa.height);
+    const wa = primary.workArea;
+    const width = Math.min(1280, Math.max(900, wa.width - 120));
+    const height = Math.min(820, Math.max(620, wa.height - 100));
     winBounds = {
       x: wa.x + Math.round((wa.width - width) / 2),
       y: wa.y + Math.round((wa.height - height) / 2),
@@ -2730,6 +2739,7 @@ function createDashboardWindow() {
     minHeight: 520,
     show: false,
     frame: false,
+    fullscreenable: true,
     backgroundColor: '#09090d',
     title: 'MOUSE FIX — Dashboard',
     icon: path.join(__dirname, 'mousefix.png'),
@@ -2759,16 +2769,28 @@ function createDashboardWindow() {
 
   dashboardWindow.once('ready-to-show', () => {
     if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
-    if (savedBounds && savedBounds.isMaximized) {
+    if (isBoundsVisible && savedBounds?.isMaximized) {
       dashboardWindow.maximize();
     }
     dashboardWindow.show();
+    dashboardWindow.moveTop();
     dashboardWindow.focus();
     dashboardWindow.webContents.send('dashboard-maximized', dashboardWindow.isMaximized());
+    dashboardWindow.webContents.send('dashboard-fullscreen', dashboardWindow.isFullScreen());
   });
 
   dashboardWindow.on('move', scheduleSaveBounds);
   dashboardWindow.on('resize', scheduleSaveBounds);
+  dashboardWindow.on('enter-full-screen', () => {
+    if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+      dashboardWindow.webContents.send('dashboard-fullscreen', true);
+    }
+  });
+  dashboardWindow.on('leave-full-screen', () => {
+    if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+      dashboardWindow.webContents.send('dashboard-fullscreen', false);
+    }
+  });
   dashboardWindow.on('maximize', () => {
     if (dashboardWindow && !dashboardWindow.isDestroyed()) {
       dashboardWindow.webContents.send('dashboard-maximized', true);
@@ -2797,6 +2819,7 @@ function openDashboardWindow() {
   if (dashboardWindow && !dashboardWindow.isDestroyed()) {
     if (dashboardWindow.isMinimized()) dashboardWindow.restore();
     dashboardWindow.show();
+    dashboardWindow.moveTop();
     dashboardWindow.focus();
     return dashboardWindow;
   }
@@ -2816,11 +2839,19 @@ ipcMain.on('dashboard-minimize', () => {
 });
 ipcMain.on('dashboard-toggle-maximize', () => {
   if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
+  if (dashboardWindow.isFullScreen()) {
+    dashboardWindow.setFullScreen(false);
+    return;
+  }
   if (dashboardWindow.isMaximized()) {
     dashboardWindow.unmaximize();
   } else {
     dashboardWindow.maximize();
   }
+});
+ipcMain.on('dashboard-toggle-fullscreen', () => {
+  if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
+  dashboardWindow.setFullScreen(!dashboardWindow.isFullScreen());
 });
 ipcMain.handle('dashboard-move-to-display', () => {
   const displays = screen.getAllDisplays();
@@ -2834,12 +2865,19 @@ ipcMain.handle('dashboard-move-to-display', () => {
   if (!nextDisplay) {
     return { moved: false, displayCount };
   }
+  const wasFullScreen = dashboardWindow.isFullScreen();
+  if (wasFullScreen) dashboardWindow.setFullScreen(false);
   if (dashboardWindow.isMaximized()) {
     dashboardWindow.unmaximize();
   }
   const wa = nextDisplay.workArea;
   dashboardWindow.setBounds({ x: wa.x, y: wa.y, width: wa.width, height: wa.height });
-  dashboardWindow.maximize();
+  if (wasFullScreen) {
+    dashboardWindow.setFullScreen(true);
+  } else {
+    dashboardWindow.maximize();
+  }
+  dashboardWindow.focus();
   return { moved: true, displayCount };
 });
 ipcMain.handle('dashboard-get-config', () => dashboardStore.getConfig());

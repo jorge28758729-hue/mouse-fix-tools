@@ -201,7 +201,7 @@ function formatShortBps(bps) {
   return `${(v / (1024 * 1024)).toFixed(1)}M`;
 }
 
-export default function FloatingTopBar() {
+export default function FloatingTopBar({ embeddedBottomBar = false } = {}) {
   const [config, setConfig] = useState({
     position: 'top',
     showStartButton: true,
@@ -242,7 +242,7 @@ export default function FloatingTopBar() {
   const prevGmailIdsRef = useRef(new Set());
   const gmailInitializedRef = useRef(false);
 
-  const isVertical = config.position === 'left' || config.position === 'right';
+  const isVertical = !embeddedBottomBar && (config.position === 'left' || config.position === 'right');
 
   const updateScrollIndicators = () => {
     const el = scrollRef.current;
@@ -517,18 +517,25 @@ export default function FloatingTopBar() {
   const hoverAnim = HOVER_VARIANTS[config.hoverAnimation] || HOVER_VARIANTS.levitate;
 
   return (
-    <div className="w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden relative">
+    <div
+      className={
+        embeddedBottomBar
+          ? 'w-full flex items-center justify-center relative py-2 px-3 shrink-0 z-30'
+          : 'w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden relative'
+      }
+    >
       <canvas ref={canvasRef} className="fixed inset-0 pointer-events-none z-50" />
 
       <motion.div
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
         style={{
-          backgroundColor: `rgba(12, 14, 20, ${config.opacity ?? 0.82})`,
-          borderColor: 'rgba(255,255,255,0.16)',
+          backgroundColor: `rgba(12, 14, 22, ${config.opacity ?? 0.72})`,
+          borderColor: 'rgba(255,255,255,0.18)',
+          boxShadow: '0 18px 48px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.18)',
         }}
-        className={`relative backdrop-blur-2xl border shadow-[0_14px_40px_rgba(0,0,0,0.55)] rounded-2xl p-1.5 flex items-center ${
-          isVertical ? 'flex-col max-h-[96vh]' : 'flex-row max-w-[98vw]'
+        className={`relative backdrop-blur-2xl border rounded-[22px] p-1.5 flex items-center ${
+          isVertical ? 'flex-col max-h-[96vh]' : embeddedBottomBar ? 'flex-row max-w-[96vw]' : 'flex-row max-w-[98vw]'
         }`}
       >
         {/* Delicate edge overflow indicator lines */}
@@ -721,16 +728,18 @@ export default function FloatingTopBar() {
           </motion.button>
 
           {/* Open Second-Monitor Dashboard */}
-          <motion.button
-            whileHover={hoverAnim}
-            animate={getClickAnimate('dashboard')}
-            onMouseEnter={(e) => showLabel(e, 'Centro de Control (Monitor 2)')}
-            onMouseLeave={hideLabel}
-            onClick={(e) => triggerClickAnim('dashboard', e, () => window.electronAPI?.openDashboard?.())}
-            className="w-10 h-10 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-400/30 flex items-center justify-center text-indigo-300 hover:text-white shrink-0 cursor-pointer"
-          >
-            <LayoutDashboard size={15} />
-          </motion.button>
+          {!embeddedBottomBar && (
+            <motion.button
+              whileHover={hoverAnim}
+              animate={getClickAnimate('dashboard')}
+              onMouseEnter={(e) => showLabel(e, 'Centro de Control (Monitor 2)')}
+              onMouseLeave={hideLabel}
+              onClick={(e) => triggerClickAnim('dashboard', e, () => window.electronAPI?.openDashboard?.())}
+              className="w-10 h-10 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-400/30 flex items-center justify-center text-indigo-300 hover:text-white shrink-0 cursor-pointer"
+            >
+              <LayoutDashboard size={15} />
+            </motion.button>
+          )}
 
           {/* Open MOUSE FIX Control Panel */}
           <motion.button

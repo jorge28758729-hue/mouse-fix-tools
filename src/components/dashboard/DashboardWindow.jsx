@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  Maximize,
+  Minimize2,
   Minus,
   Monitor,
   Pencil,
@@ -11,6 +13,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import FloatingTopBar from '../FloatingTopBar';
 import WidgetCard from './WidgetCard';
 import AddWidgetModal from './AddWidgetModal';
 import { FALLBACK_DEFAULT_WIDGETS, getWidgetMeta } from './widgetRegistry';
@@ -31,6 +34,7 @@ export default function DashboardWindow() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [expandedWidgetId, setExpandedWidgetId] = useState(null);
   const [isMaximized, setIsMaximized] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [draggedId, setDraggedId] = useState(null);
   const [dragOverId, setDragOverId] = useState(null);
@@ -62,24 +66,34 @@ export default function DashboardWindow() {
     const unsubscribeMax = api?.onDashboardMaximized?.((val) => {
       setIsMaximized(Boolean(val));
     });
+    const unsubscribeFull = api?.onDashboardFullscreen?.((val) => {
+      setIsFullscreen(Boolean(val));
+    });
 
     return () => {
       active = false;
       unsubscribeMax?.();
+      unsubscribeFull?.();
     };
   }, []);
 
-  // Escape key exits fullscreen module view
+  // F11 toggles true fullscreen (hides Windows taskbar); Escape exits module fullscreen or window fullscreen
   useEffect(() => {
-    if (!expandedWidgetId) return;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        setExpandedWidgetId(null);
+      if (e.key === 'F11') {
+        e.preventDefault();
+        window.electronAPI?.toggleFullscreenDashboard?.();
+      } else if (e.key === 'Escape') {
+        if (expandedWidgetId) {
+          setExpandedWidgetId(null);
+        } else if (isFullscreen) {
+          window.electronAPI?.toggleFullscreenDashboard?.();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [expandedWidgetId]);
+  }, [expandedWidgetId, isFullscreen]);
 
   const persistWidgets = useCallback((nextWidgets) => {
     setWidgets(nextWidgets);
@@ -160,11 +174,18 @@ export default function DashboardWindow() {
   const ExpandedIcon = expandedMeta?.icon;
 
   return (
-    <div className="h-screen w-screen bg-obsidian text-white flex flex-col overflow-hidden select-none">
+    <div className="h-screen w-screen bg-[#07080d] text-white flex flex-col overflow-hidden select-none relative">
+      {/* iOS 27 Liquid Glass ambient background */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+        <div className="absolute -top-24 -left-24 w-[42%] h-[42%] rounded-full bg-indigo-500/15 blur-[120px]" />
+        <div className="absolute top-1/4 -right-24 w-[38%] h-[42%] rounded-full bg-cyan-500/12 blur-[120px]" />
+        <div className="absolute -bottom-24 left-1/3 w-[40%] h-[36%] rounded-full bg-purple-600/12 blur-[120px]" />
+      </div>
+
       {/* Custom Frameless Titlebar */}
       <header
-        style={{ WebkitAppRegion: 'drag' }}
-        className="h-12 px-4 flex items-center justify-between border-b border-white/10 bg-obsidian/90 backdrop-blur-xl shrink-0"
+        style={{ WebkitAppRegion: isFullscreen ? 'no-drag' : 'drag' }}
+        className="relative z-20 h-12 px-4 flex items-center justify-between border-b border-white/10 bg-white/[0.04] backdrop-blur-2xl shrink-0 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)]"
       >
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-2.5 h-2.5 rounded-full bg-electric-indigo shadow-[0_0_10px_rgba(99,102,241,0.8)] shrink-0" />
@@ -220,9 +241,24 @@ export default function DashboardWindow() {
 
           <button
             type="button"
+            onClick={() => window.electronAPI?.toggleFullscreenDashboard?.()}
+            title={isFullscreen ? 'Salir de Pantalla Completa (F11)' : 'Pantalla Completa sin barra de Windows (F11)'}
+            className={[
+              'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium border transition-colors',
+              isFullscreen
+                ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40'
+                : 'text-white/75 hover:text-white bg-white/5 hover:bg-white/10 border-white/10',
+            ].join(' ')}
+          >
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
+            <span>{isFullscreen ? 'Salir Full' : 'Pantalla Completa'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => window.electronAPI?.minimizeDashboard?.()}
             title="Minimizar"
-            className="p-1.5 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-colors"
+            className="p-1.5 rounded-xl text-white/60 hover:text-white hover:bg-white/10 transition-colors"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
@@ -231,7 +267,7 @@ export default function DashboardWindow() {
             type="button"
             onClick={() => window.electronAPI?.toggleMaximizeDashboard?.()}
             title={isMaximized ? 'Restaurar' : 'Maximizar'}
-            className="p-1.5 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-colors"
+            className="p-1.5 rounded-xl text-white/60 hover:text-white hover:bg-white/10 transition-colors"
           >
             {isMaximized ? <Copy className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
           </button>
@@ -240,7 +276,7 @@ export default function DashboardWindow() {
             type="button"
             onClick={() => window.electronAPI?.hideDashboard?.()}
             title="Cerrar"
-            className="p-1.5 rounded-lg text-white/60 hover:text-rose-300 hover:bg-rose-500/20 transition-colors"
+            className="p-1.5 rounded-xl text-white/60 hover:text-rose-300 hover:bg-rose-500/20 transition-colors"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -284,11 +320,10 @@ export default function DashboardWindow() {
                 </span>
               </div>
 
-              <div className="glass-card flex-1 min-h-0 p-5 overflow-y-auto">
-                {renderWidgetContent({
-                  widget: expandedWidget,
+              <div className="flex-1 min-h-0 p-5 overflow-y-auto rounded-[26px] bg-white/[0.055] backdrop-blur-2xl border border-white/15 shadow-[0_18px_48px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.16)]">
+                {renderWidgetContent(expandedWidget, {
                   isFullscreen: true,
-                  onUpdateConfig: (partial) => handleUpdateWidgetConfig(expandedWidget.id, partial),
+                  onUpdateConfig: handleUpdateWidgetConfig,
                 })}
               </div>
             </motion.div>
@@ -333,7 +368,7 @@ export default function DashboardWindow() {
                       gridRef={gridRef}
                       isDragging={draggedId === widget.id}
                       isDragOver={dragOverId === widget.id}
-                      subtitle={widget.config?.city || undefined}
+                      subtitle={widget.config?.name || widget.config?.city || undefined}
                       onExpand={(w) => setExpandedWidgetId(w.id)}
                       onRemove={handleRemoveWidget}
                       onResize={handleResizeWidget}
@@ -342,10 +377,9 @@ export default function DashboardWindow() {
                       onDrop={handleDrop}
                       onDragEnd={handleDragEnd}
                     >
-                      {renderWidgetContent({
-                        widget,
+                      {renderWidgetContent(widget, {
                         isFullscreen: false,
-                        onUpdateConfig: (partial) => handleUpdateWidgetConfig(widget.id, partial),
+                        onUpdateConfig: handleUpdateWidgetConfig,
                       })}
                     </WidgetCard>
                   ))}
@@ -355,6 +389,9 @@ export default function DashboardWindow() {
           )}
         </AnimatePresence>
       </main>
+
+      {/* Bottom iOS 27 Liquid Glass Taskbar Dock */}
+      <FloatingTopBar embeddedBottomBar />
 
       <AddWidgetModal
         isOpen={isAddModalOpen}
