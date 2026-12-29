@@ -3,15 +3,11 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
   Check,
-  Copy,
   Maximize,
   Minimize2,
-  Minus,
   Monitor,
   Pencil,
   Plus,
-  Square,
-  X,
 } from 'lucide-react';
 import FloatingTopBar from '../FloatingTopBar';
 import WidgetCard from './WidgetCard';
@@ -182,11 +178,8 @@ export default function DashboardWindow() {
         <div className="absolute -bottom-24 left-1/3 w-[40%] h-[36%] rounded-full bg-purple-600/12 blur-[120px]" />
       </div>
 
-      {/* Custom Frameless Titlebar */}
-      <header
-        style={{ WebkitAppRegion: isFullscreen ? 'no-drag' : 'drag' }}
-        className="relative z-20 h-12 px-4 flex items-center justify-between border-b border-white/10 bg-white/[0.04] backdrop-blur-2xl shrink-0 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)]"
-      >
+      {/* Dashboard Toolbar (inside standard OS window) */}
+      <header className="relative z-20 h-12 px-4 flex items-center justify-between border-b border-white/10 bg-white/[0.04] backdrop-blur-2xl shrink-0 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)]">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-2.5 h-2.5 rounded-full bg-electric-indigo shadow-[0_0_10px_rgba(99,102,241,0.8)] shrink-0" />
           <span className="text-xs font-semibold tracking-wider uppercase text-white/90 truncate">
@@ -197,10 +190,7 @@ export default function DashboardWindow() {
           </span>
         </div>
 
-        <div
-          style={{ WebkitAppRegion: 'no-drag' }}
-          className="flex items-center gap-1.5"
-        >
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => window.electronAPI?.moveDashboardToOtherMonitor?.()}
@@ -252,33 +242,6 @@ export default function DashboardWindow() {
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
             <span>{isFullscreen ? 'Salir Full' : 'Pantalla Completa'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.electronAPI?.minimizeDashboard?.()}
-            title="Minimizar"
-            className="p-1.5 rounded-xl text-white/60 hover:text-white hover:bg-white/10 transition-colors"
-          >
-            <Minus className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.electronAPI?.toggleMaximizeDashboard?.()}
-            title={isMaximized ? 'Restaurar' : 'Maximizar'}
-            className="p-1.5 rounded-xl text-white/60 hover:text-white hover:bg-white/10 transition-colors"
-          >
-            {isMaximized ? <Copy className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.electronAPI?.hideDashboard?.()}
-            title="Cerrar"
-            className="p-1.5 rounded-xl text-white/60 hover:text-rose-300 hover:bg-rose-500/20 transition-colors"
-          >
-            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>

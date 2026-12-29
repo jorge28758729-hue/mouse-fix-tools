@@ -2701,7 +2701,7 @@ function createDashboardWindow() {
   }
 
   const cfg = dashboardStore.getConfig();
-  const savedBounds = cfg.bounds;
+  const savedBounds = cfg.bounds && cfg.bounds.v === 2 ? cfg.bounds : null;
   const displays = screen.getAllDisplays();
   const isBoundsVisible =
     savedBounds &&
@@ -2737,10 +2737,12 @@ function createDashboardWindow() {
     ...winBounds,
     minWidth: 720,
     minHeight: 520,
-    show: false,
-    frame: false,
+    show: true,
+    frame: true,
+    autoHideMenuBar: true,
+    transparent: false,
     fullscreenable: true,
-    backgroundColor: '#09090d',
+    backgroundColor: '#07080d',
     title: 'MOUSE FIX — Dashboard',
     icon: path.join(__dirname, 'mousefix.png'),
     webPreferences: {
@@ -2749,6 +2751,14 @@ function createDashboardWindow() {
       nodeIntegration: false,
       webSecurity: false,
     },
+  });
+
+  dashboardWindow.setMenuBarVisibility(false);
+
+  dashboardWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      console.error(`[Dashboard Renderer ${level}] ${message} (${sourceId}:${line})`);
+    }
   });
 
   loadAppPage(dashboardWindow, '/dashboard');
@@ -2762,7 +2772,7 @@ function createDashboardWindow() {
       const isMaximized = dashboardWindow.isMaximized();
       const b = isMaximized ? dashboardWindow.getNormalBounds() : dashboardWindow.getBounds();
       dashboardStore.saveConfig({
-        bounds: { x: b.x, y: b.y, width: b.width, height: b.height, isMaximized },
+        bounds: { v: 2, x: b.x, y: b.y, width: b.width, height: b.height, isMaximized },
       });
     }, 300);
   };
@@ -2773,8 +2783,9 @@ function createDashboardWindow() {
       dashboardWindow.maximize();
     }
     dashboardWindow.show();
-    dashboardWindow.moveTop();
+    dashboardWindow.setAlwaysOnTop(true);
     dashboardWindow.focus();
+    dashboardWindow.setAlwaysOnTop(false);
     dashboardWindow.webContents.send('dashboard-maximized', dashboardWindow.isMaximized());
     dashboardWindow.webContents.send('dashboard-fullscreen', dashboardWindow.isFullScreen());
   });
@@ -2818,9 +2829,10 @@ function createDashboardWindow() {
 function openDashboardWindow() {
   if (dashboardWindow && !dashboardWindow.isDestroyed()) {
     if (dashboardWindow.isMinimized()) dashboardWindow.restore();
-    dashboardWindow.show();
-    dashboardWindow.moveTop();
+    if (!dashboardWindow.isVisible()) dashboardWindow.show();
+    dashboardWindow.setAlwaysOnTop(true);
     dashboardWindow.focus();
+    dashboardWindow.setAlwaysOnTop(false);
     return dashboardWindow;
   }
   return createDashboardWindow();
