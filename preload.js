@@ -191,6 +191,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   restoreControlOttProblems: () => ipcRenderer.invoke('control-ott-restore'),
   toggleControlOttPause: () => ipcRenderer.invoke('control-ott-toggle-pause'),
   focusControlOttChannel: (channel) => ipcRenderer.invoke('control-ott-focus-channel', channel),
+  getWilreaderState: () => ipcRenderer.invoke('wilreader-get-state'),
+  getWilreaderConfig: () => ipcRenderer.invoke('wilreader-get-config'),
+  saveWilreaderConfig: (cfg) => ipcRenderer.invoke('wilreader-save-config', cfg),
+  testWilreaderConnection: (cfg) => ipcRenderer.invoke('wilreader-test-connection', cfg),
+  refreshWilreader: () => ipcRenderer.invoke('wilreader-refresh'),
+  dismissWilreaderAlarm: (alarmKey) => ipcRenderer.invoke('wilreader-dismiss', alarmKey),
+  restoreWilreaderAlarms: () => ipcRenderer.invoke('wilreader-restore'),
+  getWilreaderHistory: (period) => ipcRenderer.invoke('wilreader-get-history', period),
+  toggleWilreaderStreamAlarms: (streamId) => ipcRenderer.invoke('wilreader-toggle-stream-alarms', streamId),
+  onWilreaderUpdate: (callback) => {
+    const subscription = (event, value) => callback(value);
+    ipcRenderer.on('wilreader-update', subscription);
+    return () => ipcRenderer.removeListener('wilreader-update', subscription);
+  },
   onControlOttUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('control-ott-update', subscription);

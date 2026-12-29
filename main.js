@@ -15,6 +15,7 @@ const { createRemoteServer } = require('./lib/remote-server');
 const { createWindowsActions } = require('./lib/windows-actions');
 const { createZabbixService } = require('./lib/zabbix-service');
 const { createControlOttService, DEFAULT_CONTROL_OTT_URL } = require('./lib/control-ott-service');
+const { createWilreaderService, DEFAULT_WILREADER_URL } = require('./lib/wilreader-service');
 const { createWifiService } = require('./lib/wifi-service');
 const { createGmailService } = require('./lib/gmail-service');
 const { createWindowsScreenManager } = require('./lib/windows-screen');
@@ -248,6 +249,37 @@ const controlOttService = createControlOttService({
       floatingBarWindow.webContents.send('control-ott-update', ottState);
     }
     sendToDashboard('control-ott-update', ottState);
+  },
+});
+
+let prevWilreaderAlarmKeys = new Set();
+let wilreaderInitialized = false;
+const wilreaderService = createWilreaderService({
+  onUpdate: (wrState) => {
+    if (popoverWindow && !popoverWindow.isDestroyed()) {
+      popoverWindow.webContents.send('wilreader-update', wrState);
+    }
+    if (floatingBarWindow && !floatingBarWindow.isDestroyed()) {
+      floatingBarWindow.webContents.send('wilreader-update', wrState);
+    }
+    sendToDashboard('wilreader-update', wrState);
+
+    const nextKeys = new Set((wrState.alarms || []).map((a) => a.alarmKey));
+    if (wilreaderInitialized && wrState.enabled && wrState.notifyEnabled !== false && Notification.isSupported()) {
+      const newAlarms = (wrState.alarms || []).filter((a) => !prevWilreaderAlarmKeys.has(a.alarmKey));
+      if (newAlarms.length > 0) {
+        const first = newAlarms[0];
+        const body =
+          newAlarms.length === 1
+            ? `${first.streamName}: ${first.reasons.join(', ')}`
+            : `${newAlarms.length} nuevas alarmas (ej. ${first.streamName}: ${first.reasons.join(', ')})`;
+        try {
+          new Notification({ title: 'WilReader · Alarma de Señal', body }).show();
+        } catch {}
+      }
+    }
+    prevWilreaderAlarmKeys = nextKeys;
+    wilreaderInitialized = true;
   },
 });
 const gmailService = createGmailService({
@@ -1635,6 +1667,7 @@ app.whenReady().then(() => {
   initRemoteServer();
   initZabbixService();
   initControlOttService();
+  initWilreaderService();
   initGmailService();
   bolsaLan.start().catch(() => {});
 
@@ -1699,6 +1732,7 @@ app.on('before-quit', () => {
   windowsScreen.stop();
   zabbixService.stopPolling();
   controlOttService.stopPolling();
+  wilreaderService.stopPolling();
   gmailService.stopPolling();
   sendNativeCommand({ cmd: 'set-taskbar-visible', enabled: true });
   if (metricsTimer) clearInterval(metricsTimer);
@@ -3717,6 +3751,82 @@ ipcMain.handle('control-ott-dismiss', (event, incidentKey) => controlOttService.
 ipcMain.handle('control-ott-restore', () => controlOttService.restoreDismissed());
 ipcMain.handle('control-ott-toggle-pause', () => controlOttService.togglePause());
 ipcMain.handle('control-ott-focus-channel', (e, channel) => controlOttService.focusChannel(channel));
+
+function readWilreaderConfigDecrypted() {
+  const c = loadConfig().wilreader || {};
+  let password = '';
+  if (c.passwordEncrypted && safeStorage && safeStorage.isEncryptionAvailable()) {
+    try {
+      password = safeStorage.decryptString(Buffer.from(c.passwordEncrypted, 'base64'));
+    } catch {
+      password = '';
+    }
+  } else if (typeof c.password === 'string') {
+    password = c.password;
+  }
+  return {
+    enabled: c.enabled !== false,
+    url: c.url || DEFAULT_WILREADER_URL,
+    username: c.username || '',
+    password,
+    pollIntervalSec: c.pollIntervalSec || 10,
+    soundEnabled: c.soundEnabled !== false,
+    notifyEnabled: c.notifyEnabled !== false,
+  };
+}
+
+function initWilreaderService() {
+  const cfg = readWilreaderConfigDecrypted();
+  wilreaderService.configure(cfg);
+  if (cfg.enabled !== false && cfg.url && cfg.username && cfg.password) {
+    wilreaderService.startPolling();
+  }
+}
+
+ipcMain.handle('wilreader-get-state', () => wilreaderService.getState());
+ipcMain.handle('wilreader-get-config', () => readWilreaderConfigDecrypted());
+ipcMain.handle('wilreader-save-config', async (event, nextC = {}) => {
+  const prev = readWilreaderConfigDecrypted();
+  const password = nextC.password !== undefined ? String(nextC.password) : prev.password;
+  const diskObj = {
+    enabled: nextC.enabled !== false,
+    url: String(nextC.url || DEFAULT_WILREADER_URL).trim(),
+    username: String(nextC.username || '').trim(),
+    pollIntervalSec: Number(nextC.pollIntervalSec) || 10,
+    soundEnabled: nextC.soundEnabled !== false,
+    notifyEnabled: nextC.notifyEnabled !== false,
+  };
+  if (password) {
+    if (safeStorage && safeStorage.isEncryptionAvailable()) {
+      diskObj.passwordEncrypted = safeStorage.encryptString(password).toString('base64');
+    } else {
+      diskObj.password = password;
+    }
+  }
+  saveConfig({ wilreader: diskObj });
+  const fullCfg = { ...diskObj, password };
+  wilreaderService.configure(fullCfg);
+  if (fullCfg.enabled && fullCfg.url && fullCfg.username && fullCfg.password) {
+    await wilreaderService.refresh();
+    wilreaderService.startPolling();
+  } else {
+    wilreaderService.stopPolling();
+  }
+  return wilreaderService.getState();
+});
+ipcMain.handle('wilreader-test-connection', async (event, testCfg = {}) => {
+  const prev = readWilreaderConfigDecrypted();
+  return wilreaderService.testConnection({
+    url: String(testCfg.url || prev.url || DEFAULT_WILREADER_URL).trim(),
+    username: testCfg.username !== undefined ? String(testCfg.username).trim() : prev.username,
+    password: testCfg.password !== undefined ? String(testCfg.password) : prev.password,
+  });
+});
+ipcMain.handle('wilreader-refresh', () => wilreaderService.refresh());
+ipcMain.handle('wilreader-dismiss', (event, alarmKey) => wilreaderService.dismissAlarm(alarmKey));
+ipcMain.handle('wilreader-restore', () => wilreaderService.restoreDismissed());
+ipcMain.handle('wilreader-get-history', (event, period) => wilreaderService.fetchHistory(period));
+ipcMain.handle('wilreader-toggle-stream-alarms', (event, streamId) => wilreaderService.toggleStreamAlarms(streamId));
 ipcMain.handle('open-external-url', async (event, url) => {
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
     await shell.openExternal(url);

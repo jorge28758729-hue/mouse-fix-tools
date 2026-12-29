@@ -4,6 +4,7 @@ import ClockWidgetCard from './ClockWidgetCard';
 import SystemWidget from './SystemWidget';
 import ZabbixWidget from './ZabbixWidget';
 import OttWidget from './OttWidget';
+import WilreaderWidget from './WilreaderWidget';
 import PingWidget from './PingWidget';
 import GmailWidget from './GmailWidget';
 import TendederoWidget from './TendederoWidget';
@@ -17,6 +18,7 @@ const WIDGET_COMPONENTS = {
   system: SystemWidget,
   zabbix: ZabbixWidget,
   ott: OttWidget,
+  wilreader: WilreaderWidget,
   ping: PingWidget,
   gmail: GmailWidget,
   tendedero: TendederoWidget,
