@@ -82,18 +82,19 @@ function FavoriteVideoVuMeter({ favorites = [], compact = false }) {
   const [index, setIndex] = useState(0);
   const [clip, setClip] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [clipError, setClipError] = useState(null);
   const [vuLevel, setVuLevel] = useState(0);
 
   const safeIdx = favorites.length > 0 ? index % favorites.length : 0;
   const currentFav = favorites[safeIdx] || null;
 
   useEffect(() => {
-    if (favorites.length <= 1) return;
-    const rot = setInterval(() => {
+    if (favorites.length <= 1 || loading) return;
+    const rot = setTimeout(() => {
       setIndex((i) => (i + 1) % favorites.length);
-    }, 15000);
-    return () => clearInterval(rot);
-  }, [favorites.length]);
+    }, 20000);
+    return () => clearTimeout(rot);
+  }, [favorites.length, loading, safeIdx]);
 
   useEffect(() => {
     if (!currentFav) {
@@ -102,13 +103,19 @@ function FavoriteVideoVuMeter({ favorites = [], compact = false }) {
     }
     let active = true;
     setLoading(true);
+    setClipError(null);
     window.electronAPI?.captureWilreaderVideo?.(currentFav.id)
       .then((res) => {
-        if (active && res?.videoUrl) {
+        if (!active) return;
+        if (res?.videoUrl) {
           setClip(res);
+        } else {
+          setClipError('Sin video disponible');
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (active) setClipError(err?.message || 'Error al capturar video');
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -159,8 +166,10 @@ function FavoriteVideoVuMeter({ favorites = [], compact = false }) {
             className="w-full h-full object-cover"
           />
         ) : (
-          <div className="text-[11px] text-white/50">
-            {loading ? `Cargando ${currentFav.name}...` : currentFav.name}
+          <div className="text-[11px] text-white/60 px-3 text-center">
+            {loading
+              ? `Capturando ${currentFav.name} (~25s)...`
+              : clipError || currentFav.name}
           </div>
         )}
 
