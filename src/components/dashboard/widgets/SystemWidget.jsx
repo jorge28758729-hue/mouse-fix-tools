@@ -40,6 +40,60 @@ function clampPct(val) {
   return Math.max(0, Math.min(100, n));
 }
 
+function NetworkUsageChart({ history = [], compact = false }) {
+  const points = Array.isArray(history) ? history.slice(-36) : [];
+  const height = compact ? 42 : 96;
+  const width = 260;
+
+  let maxBps = 1024 * 64; // 64 KB/s floor
+  for (const pt of points) {
+    if (pt.downBps > maxBps) maxBps = pt.downBps;
+    if (pt.upBps > maxBps) maxBps = pt.upBps;
+  }
+
+  const buildPath = (key) => {
+    if (points.length < 2) return '';
+    return points
+      .map((pt, i) => {
+        const x = (i / (points.length - 1)) * width;
+        const y = height - (Math.max(0, Number(pt[key]) || 0) / maxBps) * (height - 4) - 2;
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+  };
+
+  const downPath = buildPath('downBps');
+  const upPath = buildPath('upBps');
+
+  return (
+    <div className={compact ? 'pt-1' : 'bg-white/5 border border-white/10 rounded-2xl p-4'}>
+      {!compact && (
+        <div className="flex items-center justify-between text-xs text-white/65 mb-2">
+          <span className="font-semibold text-white/85 flex items-center gap-1.5">
+            <Network className="w-4 h-4 text-sky-300" />
+            Historial de Red
+          </span>
+          <span className="text-[11px] font-mono text-white/50">
+            Pico: {formatBytesPerSec(maxBps)}
+          </span>
+        </div>
+      )}
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        className={`w-full ${compact ? 'h-10' : 'h-24'} rounded-lg bg-black/25 border border-white/10`}
+      >
+        {downPath && (
+          <path d={downPath} fill="none" stroke="#34d399" strokeWidth={compact ? '1.8' : '2'} />
+        )}
+        {upPath && (
+          <path d={upPath} fill="none" stroke="#38bdf8" strokeWidth={compact ? '1.5' : '1.8'} strokeDasharray="3 2" />
+        )}
+      </svg>
+    </div>
+  );
+}
+
 export default function SystemWidget({ isFullscreen }) {
   const [metrics, setMetrics] = useState(null);
   const [processes, setProcesses] = useState([]);
@@ -145,6 +199,7 @@ export default function SystemWidget({ isFullscreen }) {
   }, [processes, search]);
 
   const m = metrics?.latest || metrics || {};
+  const netHistory = Array.isArray(metrics?.history) ? metrics.history : [];
   const cpuPct = clampPct(m?.cpuPct);
   const ramPct = clampPct(m?.ramPct);
   const diskPct = clampPct(m?.diskPct);
@@ -212,6 +267,9 @@ export default function SystemWidget({ isFullscreen }) {
               />
             </div>
           </div>
+
+          {/* Network Graph */}
+          <NetworkUsageChart history={netHistory} compact />
         </div>
 
         {/* Network Footer */}
@@ -314,6 +372,9 @@ export default function SystemWidget({ isFullscreen }) {
           </p>
         </div>
       </div>
+
+      {/* Fullscreen Network Usage Chart */}
+      <NetworkUsageChart history={netHistory} />
 
       {/* Toolbar & Chrome Optimizer */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white/5 border border-white/10 rounded-2xl px-4 py-2.5 shrink-0">

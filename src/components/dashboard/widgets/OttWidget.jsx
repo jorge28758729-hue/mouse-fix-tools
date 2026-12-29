@@ -13,6 +13,10 @@ import {
   Save,
   ExternalLink,
   WifiOff,
+  Volume2,
+  VolumeX,
+  Pause,
+  Play,
 } from 'lucide-react';
 
 function getIncidentStyle(status) {
@@ -32,14 +36,29 @@ function getIncidentStyle(status) {
   };
 }
 
-function PlaymeWebview({ url, user, pass, className = '' }) {
+function PlaymeWebview({ url, user, pass, muted = true, className = '' }) {
   const webviewRef = useRef(null);
+
+  useEffect(() => {
+    const el = webviewRef.current;
+    if (!el) return;
+    try {
+      if (typeof el.setAudioMuted === 'function') {
+        el.setAudioMuted(Boolean(muted));
+      }
+    } catch {}
+  }, [muted]);
 
   useEffect(() => {
     const el = webviewRef.current;
     if (!el || !url) return;
 
     const handleDomReady = () => {
+      try {
+        if (typeof el.setAudioMuted === 'function') {
+          el.setAudioMuted(Boolean(muted));
+        }
+      } catch {}
       if (!user || !pass) return;
       const u = JSON.stringify(user);
       const p = JSON.stringify(pass);
@@ -72,7 +91,7 @@ function PlaymeWebview({ url, user, pass, className = '' }) {
     return () => {
       el.removeEventListener('dom-ready', handleDomReady);
     };
-  }, [url, user, pass]);
+  }, [url, user, pass, muted]);
 
   if (!url) return null;
   return (
@@ -191,6 +210,9 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
         pollIntervalSec: Number(config.pollIntervalSec) || 15,
         allowInsecureTls: config.allowInsecureTls,
         soundEnabled: config.soundEnabled,
+        playmeUrl: config.playmeUrl,
+        playmeUser: config.playmeUser,
+        playmePass: config.playmePass,
       });
       if (nextState) setOttState(nextState);
       onUpdateConfig?.({ url: config.url, enabled: config.enabled });
@@ -203,6 +225,8 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
 
   const failures = ottState?.failures || [];
   const channels = ottState?.channels || [];
+  const activeScan = ottState?.activeScan || null;
+  const isPaused = Boolean(activeScan?.isPaused);
   const totalProblems = ottState?.totalProblems ?? failures.length;
   const totalChannels = ottState?.totalChannels ?? channels.length;
   const okCount = Math.max(0, totalChannels - totalProblems);
@@ -212,8 +236,31 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
     ? (/^https?:\/\//i.test(rawPlaymeUrl) ? rawPlaymeUrl : `https://${rawPlaymeUrl}`)
     : 'https://vivo.playme.com.ar';
   const [selectedChannelUrl, setSelectedChannelUrl] = useState('');
+  const [isMuted, setIsMuted] = useState(true);
+  const [togglingPause, setTogglingPause] = useState(false);
+
   const firstChannelWithUrl = channels.find((c) => c.url)?.url || '';
-  const activeVideoUrl = selectedChannelUrl || playmeBaseUrl || firstChannelWithUrl;
+  const activeVideoUrl = selectedChannelUrl || activeScan?.playerUrl || playmeBaseUrl || firstChannelWithUrl;
+
+  const handleTogglePause = async (e) => {
+    e?.stopPropagation?.();
+    setTogglingPause(true);
+    try {
+      const next = await window.electronAPI?.toggleControlOttPause?.();
+      if (next) setOttState(next);
+    } finally {
+      setTogglingPause(false);
+    }
+  };
+
+  const handleFocusChannel = async (channel) => {
+    if (!channel) return;
+    setSelectedChannelUrl(channel.url || '');
+    try {
+      const next = await window.electronAPI?.focusControlOttChannel?.(channel.name);
+      if (next) setOttState(next);
+    } catch {}
+  };
 
   const statusLabel =
     ottState?.enabled === false
@@ -227,7 +274,7 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
   if (!isFullscreen) {
     const topIncident = failures[0];
     return (
-      <div className="h-full flex flex-col justify-between gap-2 min-h-0">
+      <div className="h-full flex flex-col justify-between gap-1.5 min-h-0">
         {/* Video / Stream Preview */}
         <div
           data-no-expand="true"
@@ -238,53 +285,84 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
               url={activeVideoUrl}
               user={config.playmeUser}
               pass={config.playmePass}
+              muted={isMuted}
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center text-xs text-white/45">
               Configurá la URL y credenciales de Playme para ver el video
             </div>
           )}
+
+          {/* Top-right compact video controls */}
+          <div className="absolute top-2 right-2 flex items-center gap-1 z-10">
+            <button
+              type="button"
+              data-no-expand="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsMuted((m) => !m);
+              }}
+              title={isMuted ? 'Activar audio' : 'Silenciar audio'}
+              className={`p-1.5 rounded-xl backdrop-blur-md border text-white transition-colors cursor-pointer ${
+                isMuted
+                  ? 'bg-black/65 border-white/20 text-white/80 hover:text-white'
+                  : 'bg-sky-500/40 border-sky-300/50 text-white'
+              }`}
+            >
+              {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              data-no-expand="true"
+              disabled={togglingPause}
+              onClick={handleTogglePause}
+              title={isPaused ? 'Reanudar análisis en Control OTT' : 'Pausar análisis en Control OTT'}
+              className={`p-1.5 rounded-xl backdrop-blur-md border transition-colors cursor-pointer disabled:opacity-50 ${
+                isPaused
+                  ? 'bg-amber-500/40 border-amber-300/60 text-amber-100'
+                  : 'bg-black/65 border-white/20 text-emerald-300 hover:text-white'
+              }`}
+            >
+              {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+            </button>
+          </div>
         </div>
 
         {/* Compact Análisis Bar */}
-        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.07] border border-white/15 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-xl bg-white/[0.07] border border-white/15 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                ottState?.enabled === false
+                isPaused
+                  ? 'bg-amber-400'
+                  : ottState?.enabled === false
                   ? 'bg-white/30'
                   : ottState?.lastError
                   ? 'bg-amber-400'
                   : ottState?.connected
-                  ? 'bg-emerald-400'
-                  : 'bg-white/30 animate-pulse'
+                  ? 'bg-emerald-400 animate-pulse'
+                  : 'bg-white/30'
               }`}
             />
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-white/55 shrink-0">
-              Análisis:
-            </span>
-            <span className="text-[10px] font-semibold text-emerald-300 tabular-nums shrink-0">
-              {okCount} OK
-            </span>
-            <span className="text-[10px] text-white/30">·</span>
-            <span
-              className={`text-[10px] font-semibold tabular-nums shrink-0 ${
-                totalProblems > 0 ? 'text-rose-300' : 'text-white/60'
-              }`}
-            >
-              {totalProblems} {totalProblems === 1 ? 'falla' : 'fallas'}
+            <span className="text-[10px] font-semibold text-white/85 truncate">
+              {activeScan?.channel
+                ? `${isPaused ? 'Pausado' : 'Analizando'}: ${activeScan.channel}`
+                : 'Análisis'}
             </span>
           </div>
 
-          {topIncident ? (
-            <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-[9px] font-bold text-rose-200 truncate max-w-[140px]">
-              {topIncident.name}
+          <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-semibold tabular-nums">
+            <span className="text-emerald-300">{okCount} OK</span>
+            <span className="text-white/30">·</span>
+            <span className={totalProblems > 0 ? 'text-rose-300' : 'text-white/60'}>
+              {totalProblems} {totalProblems === 1 ? 'falla' : 'fallas'}
             </span>
-          ) : (
-            <span className="text-[10px] text-white/50 tabular-nums shrink-0">
-              {totalChannels} canales
-            </span>
-          )}
+            {topIncident && (
+              <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-[9px] font-bold text-rose-200 truncate max-w-[95px]">
+                {topIncident.name}
+              </span>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -336,7 +414,34 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsMuted((m) => !m)}
+            className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+              isMuted
+                ? 'bg-white/5 hover:bg-white/10 border-white/10 text-white/80'
+                : 'bg-sky-500/20 border-sky-400/45 text-sky-100'
+            }`}
+          >
+            {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            <span>{isMuted ? 'Sin audio' : 'Audio activo'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={togglingPause}
+            onClick={handleTogglePause}
+            className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+              isPaused
+                ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/45 text-emerald-100'
+                : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/45 text-amber-100'
+            }`}
+          >
+            {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+            <span>{isPaused ? 'Reanudar análisis' : 'Pausar análisis'}</span>
+          </button>
+
           {ottState?.dismissedCount > 0 && (
             <button
               type="button"
@@ -528,6 +633,7 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
                 url={activeVideoUrl}
                 user={config.playmeUser}
                 pass={config.playmePass}
+                muted={isMuted}
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center text-xs text-white/45">
@@ -555,9 +661,9 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
                   <button
                     key={c.name}
                     type="button"
-                    onClick={() => setSelectedChannelUrl(c.url)}
+                    onClick={() => handleFocusChannel(c)}
                     className={`px-2.5 py-1 rounded-lg text-[11px] border shrink-0 cursor-pointer ${
-                      selectedChannelUrl === c.url
+                      (selectedChannelUrl === c.url || (!selectedChannelUrl && activeScan?.channel === c.name))
                         ? 'bg-indigo-500/25 border-indigo-400/50 text-white'
                         : 'bg-white/5 border-white/10 text-white/65 hover:text-white'
                     }`}

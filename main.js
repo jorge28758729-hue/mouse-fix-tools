@@ -3693,6 +3693,8 @@ ipcMain.handle('control-ott-refresh', async () => {
 });
 ipcMain.handle('control-ott-dismiss', (event, incidentKey) => controlOttService.dismissProblem(incidentKey));
 ipcMain.handle('control-ott-restore', () => controlOttService.restoreDismissed());
+ipcMain.handle('control-ott-toggle-pause', () => controlOttService.togglePause());
+ipcMain.handle('control-ott-focus-channel', (e, channel) => controlOttService.focusChannel(channel));
 ipcMain.handle('open-external-url', async (event, url) => {
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
     await shell.openExternal(url);

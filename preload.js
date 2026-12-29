@@ -188,6 +188,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   refreshControlOtt: () => ipcRenderer.invoke('control-ott-refresh'),
   dismissControlOttProblem: (incidentKey) => ipcRenderer.invoke('control-ott-dismiss', incidentKey),
   restoreControlOttProblems: () => ipcRenderer.invoke('control-ott-restore'),
+  toggleControlOttPause: () => ipcRenderer.invoke('control-ott-toggle-pause'),
+  focusControlOttChannel: (channel) => ipcRenderer.invoke('control-ott-focus-channel', channel),
   onControlOttUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('control-ott-update', subscription);
