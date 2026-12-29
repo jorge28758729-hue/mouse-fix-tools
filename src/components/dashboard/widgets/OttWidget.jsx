@@ -225,6 +225,7 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
 
   const failures = ottState?.failures || [];
   const channels = ottState?.channels || [];
+  const recentHistory = ottState?.recentHistory || [];
   const activeScan = ottState?.activeScan || null;
   const isPaused = Boolean(activeScan?.isPaused);
   const totalProblems = ottState?.totalProblems ?? failures.length;
@@ -236,11 +237,16 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
     ? (/^https?:\/\//i.test(rawPlaymeUrl) ? rawPlaymeUrl : `https://${rawPlaymeUrl}`)
     : 'https://vivo.playme.com.ar';
   const [selectedChannelUrl, setSelectedChannelUrl] = useState('');
+  const [selectedScreenshotUrl, setSelectedScreenshotUrl] = useState('');
+  const [selectedChannelName, setSelectedChannelName] = useState('');
+  const [playerMode, setPlayerMode] = useState('gif'); // 'gif' (Control OTT live stream capture) | 'web' (Playme webview)
   const [isMuted, setIsMuted] = useState(true);
   const [togglingPause, setTogglingPause] = useState(false);
 
   const firstChannelWithUrl = channels.find((c) => c.url)?.url || '';
   const activeVideoUrl = selectedChannelUrl || activeScan?.playerUrl || playmeBaseUrl || firstChannelWithUrl;
+  const activeScreenshotUrl = selectedScreenshotUrl || activeScan?.screenshotUrl || recentHistory[0]?.screenshotUrl || '';
+  const activeDisplayChannel = selectedChannelName || activeScan?.channel || recentHistory[0]?.channel || '';
 
   const handleTogglePause = async (e) => {
     e?.stopPropagation?.();
@@ -256,8 +262,10 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
   const handleFocusChannel = async (channel) => {
     if (!channel) return;
     setSelectedChannelUrl(channel.url || '');
+    setSelectedScreenshotUrl(channel.screenshotUrl || '');
+    setSelectedChannelName(channel.name || channel.channel || '');
     try {
-      const next = await window.electronAPI?.focusControlOttChannel?.(channel.name);
+      const next = await window.electronAPI?.focusControlOttChannel?.(channel.name || channel.channel);
       if (next) setOttState(next);
     } catch {}
   };
@@ -278,18 +286,30 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
         {/* Video / Stream Preview */}
         <div
           data-no-expand="true"
-          className="flex-1 min-h-0 rounded-2xl overflow-hidden bg-black/50 border border-white/15 relative"
+          className="flex-1 min-h-0 rounded-2xl overflow-hidden bg-black/50 border border-white/15 relative flex items-center justify-center"
         >
-          {activeVideoUrl ? (
+          {playerMode === 'web' && activeVideoUrl ? (
             <PlaymeWebview
               url={activeVideoUrl}
               user={config.playmeUser}
               pass={config.playmePass}
               muted={isMuted}
             />
+          ) : activeScreenshotUrl ? (
+            <img
+              src={activeScreenshotUrl}
+              alt={activeDisplayChannel || 'Control OTT'}
+              className="w-full h-full object-cover"
+            />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-xs text-white/45">
-              Configurá la URL y credenciales de Playme para ver el video
+            <div className="w-full h-full flex items-center justify-center text-xs text-white/45 px-3 text-center">
+              Esperando captura en vivo de Control OTT...
+            </div>
+          )}
+
+          {activeDisplayChannel && (
+            <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded-lg bg-black/70 border border-white/15 text-[10px] font-semibold text-white/90 truncate max-w-[70%] pointer-events-none">
+              {activeDisplayChannel}
             </div>
           )}
 
@@ -627,33 +647,92 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0">
         {/* Live Video Player */}
         <div className="lg:col-span-8 flex flex-col gap-2 min-h-[340px]">
-          <div className="flex-1 min-h-0 rounded-2xl overflow-hidden bg-black/60 border border-white/15 relative">
-            {activeVideoUrl ? (
+          <div className="flex-1 min-h-0 rounded-2xl overflow-hidden bg-black/60 border border-white/15 relative flex items-center justify-center">
+            {playerMode === 'web' && activeVideoUrl ? (
               <PlaymeWebview
                 url={activeVideoUrl}
                 user={config.playmeUser}
                 pass={config.playmePass}
                 muted={isMuted}
               />
+            ) : activeScreenshotUrl ? (
+              <img
+                src={activeScreenshotUrl}
+                alt={activeDisplayChannel || 'Control OTT'}
+                className="w-full h-full object-contain"
+              />
             ) : (
               <div className="w-full h-full flex items-center justify-center text-xs text-white/45">
-                Configurá la URL y credenciales de Playme para ver el video en vivo
+                Esperando captura en vivo de Control OTT...
               </div>
             )}
+
+            <div className="absolute top-3 left-3 flex items-center gap-2 z-10">
+              {activeDisplayChannel && (
+                <span className="px-2.5 py-1 rounded-xl bg-black/70 border border-white/15 text-xs font-semibold text-white">
+                  {activeDisplayChannel}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setPlayerMode((m) => (m === 'gif' ? 'web' : 'gif'))}
+                className="px-2.5 py-1 rounded-xl bg-black/70 hover:bg-black/85 border border-white/20 text-[11px] text-white/85 cursor-pointer"
+                title="Cambiar entre captura en vivo de Control OTT o reproductor web Playme"
+              >
+                {playerMode === 'gif' ? 'Vista: Captura en vivo' : 'Vista: Playme Web'}
+              </button>
+              {activeVideoUrl && (
+                <button
+                  type="button"
+                  onClick={() => window.electronAPI?.openExternalUrl?.(activeVideoUrl)}
+                  className="px-2.5 py-1 rounded-xl bg-indigo-500/80 hover:bg-indigo-500 text-[11px] font-semibold text-white flex items-center gap-1 cursor-pointer"
+                  title="Abrir este canal en Chrome/Edge (con Widevine y audio)"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>Abrir en Playme</span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {recentHistory.length > 0 && (
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+              {recentHistory.map((h) => (
+                <button
+                  key={`${h.channel}-${h.timestamp}`}
+                  type="button"
+                  onClick={() => handleFocusChannel({ name: h.channel, screenshotUrl: h.screenshotUrl })}
+                  className={`flex items-center gap-2 px-2 py-1 rounded-xl border shrink-0 cursor-pointer transition-colors ${
+                    activeDisplayChannel === h.channel
+                      ? 'bg-indigo-500/25 border-indigo-400/50 text-white'
+                      : 'bg-white/5 border-white/10 text-white/70 hover:text-white'
+                  }`}
+                >
+                  {h.screenshotUrl && (
+                    <img src={h.screenshotUrl} alt={h.channel} className="w-10 h-6 rounded object-cover bg-black/40" />
+                  )}
+                  <span className="text-[11px] truncate max-w-[120px]">{h.channel}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {channels.some((c) => c.url) && (
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
               <button
                 type="button"
-                onClick={() => setSelectedChannelUrl('')}
+                onClick={() => {
+                  setSelectedChannelUrl('');
+                  setSelectedScreenshotUrl('');
+                  setSelectedChannelName('');
+                }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] border shrink-0 cursor-pointer ${
-                  !selectedChannelUrl
+                  !selectedChannelName
                     ? 'bg-indigo-500/25 border-indigo-400/50 text-white'
                     : 'bg-white/5 border-white/10 text-white/65 hover:text-white'
                 }`}
               >
-                Panel OTT
+                Auto (en análisis)
               </button>
               {channels
                 .filter((c) => c.url)
