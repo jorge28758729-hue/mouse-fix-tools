@@ -75,7 +75,7 @@ function formatDayLabel(dateStr, index) {
 
 export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) {
   const config = widget?.config || {};
-  const hasCustomCity = config.lat != null && config.lon != null;
+  const hasCustomCity = Boolean(config.idSpot || (config.lat != null && config.lon != null));
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -104,6 +104,7 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
         let res = null;
         if (hasCustomCity && api.getWeatherForCity) {
           res = await api.getWeatherForCity({
+            idSpot: config.idSpot,
             lat: config.lat,
             lon: config.lon,
             name: config.name,
@@ -120,7 +121,7 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
         setRefreshing(false);
       }
     },
-    [hasCustomCity, config.lat, config.lon, config.name]
+    [hasCustomCity, config.idSpot, config.lat, config.lon, config.name]
   );
 
   // Initial fetch + subscription / 15-min refresh
@@ -182,9 +183,10 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
 
   const handleSelectCity = (city) => {
     onUpdateConfig?.(widget.id, {
+      idSpot: city.idSpot || null,
       name: city.name,
-      lat: city.lat,
-      lon: city.lon,
+      lat: city.lat ?? null,
+      lon: city.lon ?? null,
       timezone: city.timezone || null,
       country: city.country || '',
     });
@@ -195,6 +197,7 @@ export default function WeatherWidget({ widget, isFullscreen, onUpdateConfig }) 
 
   const handleResetAuto = () => {
     onUpdateConfig?.(widget.id, {
+      idSpot: null,
       name: null,
       lat: null,
       lon: null,

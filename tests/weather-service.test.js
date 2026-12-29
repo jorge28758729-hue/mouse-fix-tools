@@ -1,7 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { mapWmoToWeather, formatOpenMeteoResponse, createWeatherService } = require('../lib/weather-service');
+const {
+  mapWmoToWeather,
+  formatOpenMeteoResponse,
+  formatWindguruResponse,
+  createWeatherService,
+} = require('../lib/weather-service');
 
 test('mapWmoToWeather maps WMO codes to emoji and Spanish description', () => {
   assert.deepEqual(mapWmoToWeather(0, 1), { emoji: '☀️', label: 'Despejado' });
@@ -62,6 +67,31 @@ test('formatOpenMeteoResponse includes timezone, utcOffsetSeconds, and hourly en
   assert.equal(formatted.current.windSpeed, 15);
   assert.equal(formatted.current.humidity, 62);
   assert.equal(formatted.daily[0].hourly.length, 2);
+});
+
+test('formatWindguruResponse converts Windguru GFS JSON into current + hourly + daily', () => {
+  const sample = {
+    lat: -34.6,
+    lon: -58.38,
+    fcst: {
+      initstamp: 1798545600,
+      model_name: 'GFS 13 km',
+      hours: [0, 3, 6],
+      TMP: [24.2, 27.6, 22.1],
+      WINDSPD: [10, 12, 8],
+      RH: [65, 55, 70],
+      APCP1: [0, 0, 1.2],
+      TCDC: [10, 40, 85],
+      PCPT: ['', '', ''],
+    },
+  };
+  const formatted = formatWindguruResponse(sample, 'Buenos Aires', -3);
+  assert.equal(formatted.city, 'Buenos Aires');
+  assert.equal(formatted.source, 'windguru');
+  assert.ok(formatted.daily.length >= 1);
+  assert.equal(formatted.daily[0].hourly.length, 3);
+  assert.equal(formatted.daily[0].tempMax, 28);
+  assert.equal(formatted.daily[0].tempMin, 22);
 });
 
 test('createWeatherService exposes searchCities and getWeatherForCity', async () => {
