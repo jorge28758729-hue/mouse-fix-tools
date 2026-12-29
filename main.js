@@ -1637,6 +1637,22 @@ app.on('activate', () => {
   else mainWindow.show();
 });
 
+app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
+  try {
+    const cfg = controlOttService?.getConfig?.();
+    if (cfg?.allowInsecureTls && cfg?.url) {
+      const ottHost = new URL(cfg.url.startsWith('http') ? cfg.url : `https://${cfg.url}`).hostname;
+      const reqHost = new URL(url).hostname;
+      if (reqHost === ottHost) {
+        event.preventDefault();
+        callback(true);
+        return;
+      }
+    }
+  } catch {}
+  callback(false);
+});
+
 app.on('before-quit', () => {
   app.isQuiting = true;
   pingMonitor.stopAll();

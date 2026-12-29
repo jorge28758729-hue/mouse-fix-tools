@@ -7,7 +7,7 @@ import {
   Wifi,
   Mail,
   Shirt,
-  TrendingUp,
+  ShoppingBag,
   Radio,
   Smartphone,
 } from 'lucide-react';
@@ -95,10 +95,10 @@ export const WIDGET_REGISTRY = {
   },
   bolsa: {
     type: 'bolsa',
-    title: 'Bolsa & Mercados',
-    description: 'Cotizaciones, variaciones diarias y activos seguidos.',
-    icon: TrendingUp,
-    accentColor: '#22c55e',
+    title: 'Bolsa',
+    description: 'Bolsa de archivos para transferencia LAN y Cloud.',
+    icon: ShoppingBag,
+    accentColor: '#38bdf8',
     defaultColSpan: 4,
     defaultRowSpan: 2,
     allowMultiple: false,

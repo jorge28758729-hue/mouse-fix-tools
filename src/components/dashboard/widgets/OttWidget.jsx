@@ -142,8 +142,17 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
   };
 
   const failures = ottState?.failures || [];
+  const channels = ottState?.channels || [];
   const totalProblems = ottState?.totalProblems ?? failures.length;
-  const totalChannels = ottState?.totalChannels ?? 0;
+  const totalChannels = ottState?.totalChannels ?? channels.length;
+  const okCount = Math.max(0, totalChannels - totalProblems);
+
+  const rawBaseUrl = String(ottState?.url || config.url || '').trim();
+  const videoBaseUrl = rawBaseUrl
+    ? (/^https?:\/\//i.test(rawBaseUrl) ? rawBaseUrl : `https://${rawBaseUrl}`).replace(/\/api\/channels$/i, '')
+    : '';
+  const [selectedChannelUrl, setSelectedChannelUrl] = useState('');
+  const activeVideoUrl = selectedChannelUrl || videoBaseUrl;
 
   const statusLabel =
     ottState?.enabled === false
@@ -155,11 +164,31 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
       : 'Conectando...';
 
   if (!isFullscreen) {
-    const topIncidents = failures.slice(0, 3);
+    const topIncident = failures[0];
     return (
       <div className="h-full flex flex-col justify-between gap-2 min-h-0">
-        <div className="flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1.5 min-w-0">
+        {/* Video / Stream Preview */}
+        <div
+          data-no-expand="true"
+          className="flex-1 min-h-0 rounded-2xl overflow-hidden bg-black/50 border border-white/15 relative"
+        >
+          {videoBaseUrl ? (
+            <iframe
+              src={videoBaseUrl}
+              title="Control OTT Video"
+              className="w-full h-full border-0"
+              allow="autoplay; fullscreen"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-xs text-white/45">
+              Configurá la URL de Control OTT para ver el video
+            </div>
+          )}
+        </div>
+
+        {/* Compact Análisis Bar */}
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.07] border border-white/15 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
                 ottState?.enabled === false
@@ -171,53 +200,30 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
                   : 'bg-white/30 animate-pulse'
               }`}
             />
-            <span className="text-[11px] text-white/70 truncate">{statusLabel}</span>
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-white/55 shrink-0">
+              Análisis:
+            </span>
+            <span className="text-[10px] font-semibold text-emerald-300 tabular-nums shrink-0">
+              {okCount} OK
+            </span>
+            <span className="text-[10px] text-white/30">·</span>
+            <span
+              className={`text-[10px] font-semibold tabular-nums shrink-0 ${
+                totalProblems > 0 ? 'text-rose-300' : 'text-white/60'
+              }`}
+            >
+              {totalProblems} {totalProblems === 1 ? 'falla' : 'fallas'}
+            </span>
           </div>
 
-          <span
-            className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${
-              totalProblems > 0
-                ? 'bg-rose-500/20 border-rose-500/45 text-rose-200'
-                : ottState?.connected
-                ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
-                : 'bg-white/5 border-white/10 text-white/50'
-            }`}
-          >
-            {totalProblems} {totalProblems === 1 ? 'falla' : 'fallas'}
-          </span>
-        </div>
-
-        <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-hidden">
-          {ottState?.lastError && topIncidents.length === 0 ? (
-            <div className="flex-1 flex items-center gap-2 text-[11px] text-amber-200/85 bg-amber-500/10 border border-amber-400/25 rounded-xl px-2.5 py-2">
-              <WifiOff className="w-3.5 h-3.5 shrink-0 text-amber-300" />
-              <span className="line-clamp-2">{ottState.lastError}</span>
-            </div>
-          ) : topIncidents.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center gap-1.5 text-[11px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-400/20 rounded-xl px-3">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Todas las señales operativas</span>
-            </div>
+          {topIncident ? (
+            <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-[9px] font-bold text-rose-200 truncate max-w-[140px]">
+              {topIncident.name}
+            </span>
           ) : (
-            topIncidents.map((f) => {
-              const style = getIncidentStyle(f.status);
-              return (
-                <div
-                  key={f.incidentKey}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 min-w-0"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${style.dot}`} />
-                    <span className="text-[11px] font-medium text-white/90 truncate">
-                      {f.name}
-                    </span>
-                  </div>
-                  <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase shrink-0 ${style.badge}`}>
-                    {String(f.status || 'FALLA').replace(/_/g, ' ')}
-                  </span>
-                </div>
-              );
-            })
+            <span className="text-[10px] text-white/50 tabular-nums shrink-0">
+              {totalChannels} canales
+            </span>
           )}
         </div>
       </div>
@@ -419,46 +425,110 @@ export default function OttWidget({ widget, isFullscreen, onUpdateConfig }) {
         </form>
       )}
 
-      {/* Full Incidents List */}
-      <div className="space-y-2">
-        {failures.length === 0 ? (
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-8 text-center text-xs text-white/55">
-            No hay incidentes activos en los canales monitoreados.
-          </div>
-        ) : (
-          failures.map((f) => {
-            const style = getIncidentStyle(f.status);
-            return (
-              <div
-                key={f.incidentKey}
-                className={`border rounded-2xl p-3.5 flex items-start justify-between gap-3 ${style.card}`}
-              >
-                <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase tracking-wider ${style.badge}`}>
-                      {String(f.status || 'FALLA').replace(/_/g, ' ')}
-                    </span>
-                    {f.lastCheck && (
-                      <span className="text-[11px] font-mono text-white/55">
-                        Último check: {new Date(f.lastCheck * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-sm font-medium text-white leading-snug">{f.name}</div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleDismiss(f.incidentKey)}
-                  title="Descartar incidente"
-                  className="p-1.5 rounded-lg bg-black/25 hover:bg-black/45 text-white/65 hover:text-white transition-colors shrink-0 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+      {/* Video + Compact Analysis Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0">
+        {/* Live Video Player */}
+        <div className="lg:col-span-8 flex flex-col gap-2 min-h-[340px]">
+          <div className="flex-1 min-h-0 rounded-2xl overflow-hidden bg-black/60 border border-white/15 relative">
+            {activeVideoUrl ? (
+              <iframe
+                src={activeVideoUrl}
+                title="Control OTT Live Video"
+                className="w-full h-full border-0"
+                allow="autoplay; fullscreen"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-xs text-white/45">
+                Configurá la URL de Control OTT para ver el video en vivo
               </div>
-            );
-          })
-        )}
+            )}
+          </div>
+
+          {channels.some((c) => c.url) && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+              <button
+                type="button"
+                onClick={() => setSelectedChannelUrl('')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] border shrink-0 cursor-pointer ${
+                  !selectedChannelUrl
+                    ? 'bg-indigo-500/25 border-indigo-400/50 text-white'
+                    : 'bg-white/5 border-white/10 text-white/65 hover:text-white'
+                }`}
+              >
+                Panel OTT
+              </button>
+              {channels
+                .filter((c) => c.url)
+                .map((c) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => setSelectedChannelUrl(c.url)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] border shrink-0 cursor-pointer ${
+                      selectedChannelUrl === c.url
+                        ? 'bg-indigo-500/25 border-indigo-400/50 text-white'
+                        : 'bg-white/5 border-white/10 text-white/65 hover:text-white'
+                    }`}
+                  >
+                    {c.name}
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+
+        {/* Compact Análisis Sidebar */}
+        <div className="lg:col-span-4 flex flex-col gap-3 min-h-0 bg-white/5 border border-white/10 rounded-2xl p-3.5 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 shrink-0">
+            <span className="text-xs font-bold uppercase tracking-wider text-white/75">
+              Análisis
+            </span>
+            <div className="flex items-center gap-1.5 text-[10px] font-semibold tabular-nums">
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+                {okCount} OK
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-200 border border-rose-400/30">
+                {totalProblems} fallas
+              </span>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto no-scrollbar space-y-2">
+            {failures.length === 0 ? (
+              <div className="bg-emerald-500/10 border border-emerald-400/20 rounded-xl p-4 text-center text-xs text-emerald-200">
+                Todas las señales operativas ({totalChannels})
+              </div>
+            ) : (
+              failures.map((f) => {
+                const style = getIncidentStyle(f.status);
+                return (
+                  <div
+                    key={f.incidentKey}
+                    className={`border rounded-xl p-2.5 flex items-start justify-between gap-2 ${style.card}`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <span className={`inline-block px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase ${style.badge}`}>
+                        {String(f.status || 'FALLA').replace(/_/g, ' ')}
+                      </span>
+                      <div className="text-xs font-medium text-white leading-snug truncate">
+                        {f.name}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDismiss(f.incidentKey)}
+                      title="Descartar incidente"
+                      className="p-1 rounded-lg bg-black/25 hover:bg-black/45 text-white/65 hover:text-white transition-colors shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );
