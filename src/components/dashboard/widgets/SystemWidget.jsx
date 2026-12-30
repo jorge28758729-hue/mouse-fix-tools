@@ -336,6 +336,33 @@ export default function SystemWidget({ isFullscreen }) {
               <Network className="w-4 h-4 text-emerald-400 shrink-0" />
               <span className="truncate">{m?.iface || 'Red'}</span>
             </span>
+            <button
+              type="button"
+              onClick={async () => {
+                const next = !(m?.netMonitorEnabled ?? false);
+                await window.electronAPI?.setNetMonitorEnabled?.(next);
+                setMetrics((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        latest: prev.latest
+                          ? { ...prev.latest, netMonitorEnabled: next, ...(next ? {} : { downBps: 0, upBps: 0 }) }
+                          : prev.latest,
+                      }
+                    : prev
+                );
+              }}
+              title={m?.netMonitorEnabled ? 'Desactivar monitoreo de red (ahorra CPU)' : 'Activar monitoreo de red'}
+              className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border transition-colors ${
+                m?.netMonitorEnabled ? 'bg-emerald-500/80 border-emerald-400' : 'bg-white/10 border-white/20'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white transition-transform mt-[1px] ${
+                  m?.netMonitorEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
           </div>
           <div className="flex items-center justify-between text-xs tabular-nums">
             <span className="flex items-center gap-1 text-emerald-400 font-semibold">

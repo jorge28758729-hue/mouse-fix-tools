@@ -177,6 +177,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   refreshZabbix: () => ipcRenderer.invoke('zabbix-refresh'),
   dismissZabbixProblem: (eventid) => ipcRenderer.invoke('zabbix-dismiss', eventid),
   restoreZabbixProblems: () => ipcRenderer.invoke('zabbix-restore'),
+  setNetMonitorEnabled: (enabled) => ipcRenderer.invoke('metrics-set-net-monitor', enabled),
   onZabbixUpdate: (callback) => {
     const subscription = (event, value) => callback(value);
     ipcRenderer.on('zabbix-update', subscription);

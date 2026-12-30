@@ -307,6 +307,7 @@ let lastExecutionTime = 0;
 const EXECUTION_COOLDOWN = 500; // ms
 
 const metricsCollector = createMetricsCollector();
+metricsCollector.setNetMonitorEnabled(Boolean(loadConfig().netMonitorEnabled));
 
 // Single Instance Lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -3670,6 +3671,14 @@ ipcMain.handle('zabbix-refresh', async () => {
 });
 ipcMain.handle('zabbix-dismiss', (event, eventid) => zabbixService.dismissProblem(eventid));
 ipcMain.handle('zabbix-restore', () => zabbixService.restoreDismissed());
+ipcMain.handle('metrics-set-net-monitor', (event, enabled) => {
+  const next = metricsCollector.setNetMonitorEnabled(Boolean(enabled));
+  saveConfig({ netMonitorEnabled: next });
+  if (latestMetrics) {
+    latestMetrics = { ...latestMetrics, netMonitorEnabled: next, ...(next ? {} : { downBps: 0, upBps: 0 }) };
+  }
+  return { ok: true, netMonitorEnabled: next };
+});
 
 function initControlOttService() {
   const saved = loadConfig().controlOtt;
