@@ -2,10 +2,25 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
+  parseListMailboxes,
   parseSearchUnseen,
   parseImapHeadersBlock,
   createGmailService,
 } = require('../lib/gmail-service');
+
+test('parseListMailboxes includes INBOX and custom folders while excluding Trash, Spam, All Mail, and Noselect', () => {
+  const raw = [
+    '* LIST (\\HasNoChildren) "/" "INBOX"',
+    '* LIST (\\HasChildren \\Noselect) "/" "[Gmail]"',
+    '* LIST (\\All \\HasNoChildren) "/" "[Gmail]/Todos"',
+    '* LIST (\\Trash \\HasNoChildren) "/" "[Gmail]/Papelera"',
+    '* LIST (\\Junk \\HasNoChildren) "/" "[Gmail]/Spam"',
+    '* LIST (\\HasNoChildren) "/" "NOC"',
+    '* LIST (\\HasNoChildren) "/" "Alertas/Criticas"',
+    'A2 OK LIST completed',
+  ].join('\r\n');
+  assert.deepEqual(parseListMailboxes(raw), ['INBOX', 'Alertas/Criticas', 'NOC']);
+});
 
 test('parseSearchUnseen extracts unread message sequence/UID numbers', () => {
   assert.deepEqual(parseSearchUnseen('* SEARCH 12 45 99\r\nA2 OK SEARCH completed\r\n'), ['12', '45', '99']);
