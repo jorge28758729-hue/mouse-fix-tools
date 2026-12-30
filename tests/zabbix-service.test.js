@@ -289,7 +289,7 @@ test('testConnection succeeds with configOverride without mutating saved state',
   assert.equal(svc.getState().connected, false);
 });
 
-test('dismissProblem hides active problem temporarily until resolved or restored', async (t) => {
+test('dismissProblem falls back to local hide when Zabbix rejects manual close', async (t) => {
   let activeList = [
     { eventid: '10', objectid: '100', clock: '1700000100', name: 'CPU high', severity: '4', acknowledged: '0' },
     { eventid: '11', objectid: '101', clock: '1700000050', name: 'Disk warn', severity: '2', acknowledged: '0' },
@@ -308,6 +308,16 @@ test('dismissProblem hides active problem temporarily until resolved or restored
       res.end(JSON.stringify({ jsonrpc: '2.0', result: [], id: body.id }));
       return;
     }
+    if (body.method === 'event.acknowledge') {
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          error: { code: -32500, message: 'Cannot close problem' },
+          id: body.id,
+        })
+      );
+      return;
+    }
   });
   t.after(() => mock.close());
 
@@ -318,14 +328,14 @@ test('dismissProblem hides active problem temporarily until resolved or restored
   assert.equal(svc.getState().totalProblems, 2);
   assert.equal(svc.getState().dismissedCount, 0);
 
-  let s = svc.dismissProblem('10');
+  let s = await svc.dismissProblem('10');
   assert.equal(s.totalProblems, 1);
   assert.equal(s.criticalCount, 0);
   assert.equal(s.dismissedCount, 1);
   assert.equal(s.hasAlert, true);
   assert.equal(s.problems[0].eventid, '11');
 
-  s = svc.dismissProblem('11');
+  s = await svc.dismissProblem('11');
   assert.equal(s.totalProblems, 0);
   assert.equal(s.dismissedCount, 2);
   assert.equal(s.hasAlert, false);
@@ -336,7 +346,7 @@ test('dismissProblem hides active problem temporarily until resolved or restored
   assert.equal(s.hasAlert, true);
 
   // Dismiss '10', resolve it on server, then have it return later -> should re-alert
-  svc.dismissProblem('10');
+  await svc.dismissProblem('10');
   activeList = [activeList[1]];
   s = await svc.refresh();
   assert.equal(s.dismissedCount, 0);
@@ -348,6 +358,47 @@ test('dismissProblem hides active problem temporarily until resolved or restored
   s = await svc.refresh();
   assert.equal(s.totalProblems, 2);
   assert.equal(s.dismissedCount, 0);
+});
+
+test('dismissProblem closes problem in Zabbix via event.acknowledge with action 1', async (t) => {
+  const ackCalls = [];
+  let activeList = [
+    { eventid: '10', objectid: '100', clock: '1700000100', name: 'CPU high', severity: '4', acknowledged: '0' },
+    { eventid: '11', objectid: '101', clock: '1700000050', name: 'Disk warn', severity: '2', acknowledged: '0' },
+  ];
+  const mock = await startMockZabbixServer((req, body, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (body.method === 'user.login') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: 'tok-ack', id: body.id }));
+      return;
+    }
+    if (body.method === 'problem.get') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: activeList, id: body.id }));
+      return;
+    }
+    if (body.method === 'trigger.get') {
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: [], id: body.id }));
+      return;
+    }
+    if (body.method === 'event.acknowledge') {
+      ackCalls.push(body.params);
+      activeList = activeList.filter((p) => !body.params.eventids.includes(p.eventid));
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: { eventids: body.params.eventids }, id: body.id }));
+      return;
+    }
+  });
+  t.after(() => mock.close());
+
+  const svc = createZabbixService();
+  svc.configure({ enabled: true, url: mock.baseUrl, username: 'admin', password: 'pw' });
+  await svc.refresh();
+
+  const s = await svc.dismissProblem('10');
+  assert.equal(ackCalls.length, 1);
+  assert.deepEqual(ackCalls[0], { eventids: ['10'], action: 1 });
+  assert.equal(s.totalProblems, 1);
+  assert.equal(s.dismissedCount, 0);
+  assert.equal(s.problems[0].eventid, '11');
 });
 
 test('parseKeywordFilter and matchesKeywordFilter match host or problem name case-insensitively', () => {

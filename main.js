@@ -3532,7 +3532,7 @@ async function handleRemoteAction(action, payload = {}) {
       await zabbixService.refresh();
       return { ok: true, zabbix: zabbixService.getState() };
     case 'zabbix-dismiss':
-      return { ok: true, zabbix: zabbixService.dismissProblem(payload?.eventid) };
+      return { ok: true, zabbix: await zabbixService.dismissProblem(payload?.eventid) };
     case 'zabbix-restore':
       return { ok: true, zabbix: zabbixService.restoreDismissed() };
     case 'control-ott-refresh':
