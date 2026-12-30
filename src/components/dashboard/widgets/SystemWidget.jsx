@@ -273,15 +273,45 @@ export default function SystemWidget({ isFullscreen }) {
         </div>
 
         {/* Network Footer */}
-        <div className="flex items-center justify-between text-[11px] text-white/60 pt-1.5 border-t border-white/10 tabular-nums">
-          <span className="flex items-center gap-1 text-emerald-400">
-            <ArrowDown className="w-3 h-3" />
-            {formatBytesPerSec(m?.downBps)}
-          </span>
-          <span className="flex items-center gap-1 text-sky-400">
-            <ArrowUp className="w-3 h-3" />
-            {formatBytesPerSec(m?.upBps)}
-          </span>
+        <div className="flex items-center justify-between gap-2 text-[11px] text-white/60 pt-1.5 border-t border-white/10 tabular-nums">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex items-center gap-1 text-emerald-400">
+              <ArrowDown className="w-3 h-3" />
+              {formatBytesPerSec(m?.downBps)}
+            </span>
+            <span className="flex items-center gap-1 text-sky-400">
+              <ArrowUp className="w-3 h-3" />
+              {formatBytesPerSec(m?.upBps)}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={async (e) => {
+              e.stopPropagation();
+              const next = !(m?.netMonitorEnabled ?? false);
+              await window.electronAPI?.setNetMonitorEnabled?.(next);
+              setMetrics((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      latest: prev.latest
+                        ? { ...prev.latest, netMonitorEnabled: next, ...(next ? {} : { downBps: 0, upBps: 0 }) }
+                        : prev.latest,
+                    }
+                  : prev
+              );
+            }}
+            title={m?.netMonitorEnabled ? 'Desactivar monitoreo de red (ahorra CPU)' : 'Activar monitoreo de red'}
+            className={`relative inline-flex h-3.5 w-6 shrink-0 cursor-pointer rounded-full border transition-colors ${
+              m?.netMonitorEnabled ? 'bg-emerald-500/80 border-emerald-400' : 'bg-white/10 border-white/20'
+            }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-2.5 w-2.5 transform rounded-full bg-white transition-transform mt-[1px] ${
+                m?.netMonitorEnabled ? 'translate-x-3' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
         </div>
       </div>
     );
